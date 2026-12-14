@@ -44,6 +44,14 @@ Le code a été écrit sans pouvoir être compilé : **commencer par le compiler
 - Lecteur : touche ≡ = panneau Audio / Sous-titres / Qualité / Image (pistes réelles du flux), badge de qualité dans le bandeau.
 - Fiches : bande-annonce (YouTube, ou recherche YouTube si le fournisseur n'en donne pas), distribution, réalisation, genres, titres similaires.
 
+## Version 1.2
+- Saisie Fire TV : `FormField` (Fields.kt) — case survolable, clavier seulement sur OK.
+- Connexion : d'abord comme la v1.0 (agent VLC), réessais sur 5xx, autres agents/ports seulement en secours (`XtreamApi.connect`).
+- Photos d'acteurs via Wikipédia (`ActorPhotos.kt`), images via le client réseau de l'app (`KanapeApp`).
+- Bandes-annonces lues dans l'app (`TrailerActivity`, lecteur YouTube intégré) ; si le fournisseur n'en donne pas, recherche YouTube automatique (`TrailerFinder`).
+- Titres nettoyés des étiquettes du fournisseur (`cleanTitle`).
+- Programme TV (`Epg.kt`, `Guide.kt`) : émission en cours sous chaque chaîne, encadré descriptif dans Direct (TV), bandeau du lecteur avec en ce moment / descriptif / ensuite, grille « Programme TV » dans le menu.
+
 ## Déjà en place
 Connexion Xtream/M3U mémorisée ; Accueil / Direct / Films / Séries / Ma liste / Recherche ; page de détail (fiche via
 `get_vod_info` / `get_series_info`) ; lecteur avec qualité max par défaut, tampon élargi, reconnexion automatique (5 essais),

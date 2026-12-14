@@ -561,6 +561,8 @@ private fun PlayerScreen(
 
 @Composable
 private fun ChannelBanner(item: Playable, number: Int, tv: Boolean, videoHeight: Int) {
+    val now = rememberNow()
+    val (cur, next) = rememberEpg(Epg.idOf(item.key)).nowAndNext(now)
     Column(
         Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0000000))))
@@ -601,6 +603,25 @@ private fun ChannelBanner(item: Playable, number: Int, tv: Boolean, videoHeight:
                     item.group?.let { Text(it, color = Color(0xB3FFFFFF), maxLines = 1) }
                 }
             }
+        }
+        // Programme TV : en ce moment, descriptif, ensuite
+        if (cur != null) {
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${hhmm(cur.start)} – ${hhmm(cur.end)}", color = Color(0xB3FFFFFF), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.width(12.dp))
+                Text(cur.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = if (tv) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+            }
+            EpgBar(cur.progress(now), Modifier.fillMaxWidth(if (tv) 0.45f else 0.7f).padding(vertical = 6.dp))
+            if (cur.desc.isNotBlank()) {
+                Text(cur.desc, color = Color(0xD9FFFFFF), maxLines = if (tv) 2 else 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(if (tv) 0.7f else 1f))
+            }
+        }
+        next?.let {
+            Text("Ensuite  ${hhmm(it.start)}  ·  ${it.title}", color = Color(0x99FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         }
         Spacer(Modifier.height(10.dp))
         Text(
@@ -656,7 +677,14 @@ private fun ChannelList(
                             modifier = Modifier.size(width = 56.dp, height = 34.dp),
                         )
                         Spacer(Modifier.width(12.dp))
-                        Text(p.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column {
+                            Text(p.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val nowT = rememberNow()
+                            rememberEpg(Epg.idOf(p.key)).nowAndNext(nowT).first?.let { prog ->
+                                Text(prog.title, color = Color(0xFF9A9A9A), style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }

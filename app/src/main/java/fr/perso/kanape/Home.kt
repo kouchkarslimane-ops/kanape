@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
@@ -146,6 +147,7 @@ enum class Section(val label: String, val icon: ImageVector) {
     LIVE("Direct", Icons.Filled.PlayArrow),
     MOVIES("Films", Icons.Filled.Star),
     SERIES("Séries", Icons.AutoMirrored.Filled.List),
+    GUIDE("Programme TV", Icons.Filled.DateRange),
     MYLIST("Ma liste", Icons.Filled.Favorite),
     SETTINGS("Réglages", Icons.Filled.Settings),
 }
@@ -186,6 +188,7 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
         when (section) {
             Section.HOME -> HomeFeed(vm, lib, open)
             Section.LIVE -> LiveScreen(vm, lib)
+            Section.GUIDE -> GuideScreen(vm, lib)
             Section.MOVIES -> Catalog(vm, lib.movies, lib.movieCats, "Films", open)
             Section.SERIES -> Catalog(vm, lib.series, lib.seriesCats, "Séries", open)
             Section.MYLIST -> MyList(vm, lib, open)
@@ -208,10 +211,10 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
             containerColor = Night,
             bottomBar = {
                 NavigationBar(containerColor = Color(0xFF0C0C0C)) {
-                    listOf(Section.HOME, Section.LIVE, Section.MOVIES, Section.SERIES, Section.MYLIST).forEach { s ->
+                    listOf(Section.HOME, Section.LIVE, Section.GUIDE, Section.MOVIES, Section.SERIES, Section.MYLIST).forEach { s ->
                         NavigationBarItem(
                             selected = section == s, onClick = { section = s },
-                            icon = { Icon(s.icon, null) }, label = { Text(s.label, maxLines = 1) },
+                            icon = { Icon(s.icon, null) }, label = { Text(if (s == Section.GUIDE) "Guide" else s.label, maxLines = 1) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = Color.White, selectedTextColor = Color.White,
                                 unselectedIconColor = Muted, unselectedTextColor = Muted,
@@ -481,6 +484,8 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
         }
     }
     val wide = tv || LocalConfiguration.current.screenWidthDp >= 600
+    // Chaîne survolée à la télécommande : son programme s'affiche dans l'encadré du haut
+    var hovered by remember(cat) { mutableStateOf<Entry?>(null) }
 
     val list: @Composable (Modifier) -> Unit = { mod ->
         if (channels.isEmpty()) {
@@ -495,7 +500,8 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
                 itemsIndexed(channels, key = { _, c -> c.key }) { i, c ->
                     ChannelRow(i + 1, c, c.key in favs,
                         onClick = { ctx.playLive(lib, c, channels) },
-                        onFav = { vm.toggleFavorite(c) })
+                        onFav = { vm.toggleFavorite(c) },
+                        onFocused = { hovered = c })
                 }
             }
         }
@@ -524,7 +530,10 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
                     )
                 }
             }
-            list(Modifier.weight(1f).fillMaxHeight())
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                NowNextPanel(hovered ?: channels.firstOrNull(), Modifier.padding(start = 12.dp, end = 24.dp, top = 8.dp, bottom = 4.dp))
+                list(Modifier.weight(1f).fillMaxWidth())
+            }
         }
     } else {
         Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 48.dp)) {
@@ -542,13 +551,17 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
 }
 
 @Composable
-private fun ChannelRow(number: Int, c: Entry, fav: Boolean, onClick: () -> Unit, onFav: () -> Unit) {
+private fun ChannelRow(number: Int, c: Entry, fav: Boolean, onClick: () -> Unit, onFav: () -> Unit, onFocused: () -> Unit = {}) {
+    val now = rememberNow()
+    val epg = rememberEpg(if (Epg.available) c.id else null)
+    val cur = epg.nowAndNext(now).first
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             Modifier.weight(1f)
+                .onFocusChanged { if (it.isFocused) onFocused() }
                 .focusGlow(RoundedCornerShape(10.dp), 1.02f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(Color(0xFF15151B))
@@ -562,7 +575,16 @@ private fun ChannelRow(number: Int, c: Entry, fav: Boolean, onClick: () -> Unit,
                 modifier = Modifier.size(width = 64.dp, height = 40.dp),
             )
             Spacer(Modifier.width(14.dp))
-            Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (cur != null) {
+                    Text(
+                        "${hhmm(cur.start)}  ${cur.title}", color = Color(0xFF9A9A9A), fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    EpgBar(cur.progress(now), Modifier.fillMaxWidth(0.5f).padding(top = 3.dp))
+                }
+            }
         }
         IconButton(onClick = onFav, modifier = Modifier.focusGlow(RoundedCornerShape(50))) {
             Icon(

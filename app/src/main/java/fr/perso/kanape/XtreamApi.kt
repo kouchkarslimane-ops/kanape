@@ -167,6 +167,21 @@ class XtreamApi(private val acc: Account.Xtream) {
         lib
     }
 
+    /** Programme TV d'une chaîne : émission en cours et suivantes. */
+    fun shortEpg(streamId: String, limit: Int): List<Program> {
+        val o = JSONObject(call("&action=get_short_epg&stream_id=$streamId&limit=$limit"))
+        val arr = o.optJSONArray("epg_listings") ?: return emptyList()
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+        fun time(ts: String, txt: String): Long? =
+            ts.toLongOrNull()?.times(1000) ?: runCatching { fmt.parse(txt)?.time }.getOrNull()
+        return arr.objects().mapNotNull { e ->
+            val start = time(e.s("start_timestamp"), e.s("start")) ?: return@mapNotNull null
+            val end = time(e.s("stop_timestamp"), e.s("end").ifBlank { e.s("stop") }) ?: return@mapNotNull null
+            if (end <= start) return@mapNotNull null
+            Program(b64(e.s("title")).ifBlank { "Programme" }, b64(e.s("description")), start, end)
+        }.sortedBy { it.start }.distinctBy { it.start }
+    }
+
     fun vodInfo(vodId: String): Details {
         val json = JSONObject(call("&action=get_vod_info&vod_id=$vodId"))
         return (json.optJSONObject("info") ?: JSONObject()).toDetails()
@@ -218,6 +233,17 @@ private fun JSONObject.toDetails(): Details {
         cast = s("cast").ifBlank { s("actors") }.split(',', ';').map { it.trim() }.filter { it.isNotBlank() }.take(15),
         director = s("director").ifBlank { null },
     )
+}
+
+/** Les serveurs Xtream envoient titres et descriptifs en base64 (parfois en clair). */
+private fun b64(s: String): String {
+    if (s.isBlank()) return ""
+    return try {
+        val d = String(android.util.Base64.decode(s, android.util.Base64.DEFAULT), Charsets.UTF_8).trim()
+        if (d.isBlank() || d.contains('\uFFFD') || d.any { it.code < 9 }) s else d
+    } catch (e: IllegalArgumentException) {
+        s
+    }
 }
 
 private fun array(text: String): JSONArray {

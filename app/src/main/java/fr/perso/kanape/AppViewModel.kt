@@ -158,6 +158,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         is Account.M3u -> acc to Http.readLines(acc.url.trim()) { M3uParser.parse(it) }
                     }
                 }
+                Epg.account = fixed as? Account.Xtream
                 if (onSuccess != null) onSuccess(fixed)
                 else if (fixed != acc) {
                     // Adresse corrigée (port trouvé) : on l'enregistre pour la prochaine fois
