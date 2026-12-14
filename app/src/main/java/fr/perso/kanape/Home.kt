@@ -58,6 +58,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -178,7 +179,20 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
         if (e.kind == Kind.LIVE) ctx.playLive(lib, e, list) else details.add(e)
     }
 
+    // Une mémoire (position, élément sélectionné, affiche) par section
+    val memories = remember { HashMap<Section, FocusMemory>() }
+    val listStates = remember { HashMap<Section, androidx.compose.foundation.lazy.LazyListState>() }
+    val mem = memories.getOrPut(section) { FocusMemory() }
+    val listState = listStates.getOrPut(section) { androidx.compose.foundation.lazy.LazyListState() }
+
     val shown = details.lastOrNull()
+    // Au retour d'une fiche : on revient sur l'affiche où l'on était
+    LaunchedEffect(shown) {
+        if (shown == null && tv && mem.key != null) {
+            delay(150)
+            runCatching { mem.requester.requestFocus() }
+        }
+    }
     if (shown != null) {
         BackHandler { details.removeAt(details.lastIndex) }
         DetailScreen(vm, shown, onBack = { details.removeAt(details.lastIndex) }, onOpen = { details.add(it) })
@@ -186,18 +200,18 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
     }
     BackHandler(enabled = section != Section.HOME) { section = Section.HOME }
 
-    val content: @Composable () -> Unit = {
+    val content: @Composable () -> Unit = { CompositionLocalProvider(LocalFocusMemory provides mem) {
         when (section) {
-            Section.HOME -> HomeFeed(vm, lib, open)
+            Section.HOME -> HomeFeed(vm, lib, open, listState)
             Section.LIVE -> LiveScreen(vm, lib)
             Section.GUIDE -> GuideScreen(vm, lib)
-            Section.MOVIES -> Catalog(vm, lib.movies, lib.movieCats, "Films", open)
-            Section.SERIES -> Catalog(vm, lib.series, lib.seriesCats, "Séries", open)
+            Section.MOVIES -> Catalog(vm, lib.movies, lib.movieCats, "Films", open, listState)
+            Section.SERIES -> Catalog(vm, lib.series, lib.seriesCats, "Séries", open, listState)
             Section.MYLIST -> MyList(vm, lib, open)
             Section.SEARCH -> SearchScreen(lib, open)
             Section.SETTINGS -> SettingsScreen(vm)
         }
-    }
+    } }
 
     if (tv) {
         // Fire TV : menu latéral qui se déplie quand on y entre, comme Netflix sur téléviseur
@@ -320,24 +334,27 @@ private fun MenuRow(
 // ---------------------------------------------------------------- Accueil
 
 @Composable
-private fun HomeFeed(vm: AppViewModel, lib: Library, open: (Entry, List<Entry>) -> Unit) {
+private fun HomeFeed(vm: AppViewModel, lib: Library, open: (Entry, List<Entry>) -> Unit, listState: androidx.compose.foundation.lazy.LazyListState) {
     val favs = vm.favorites
     val recentEntries = remember(lib, vm.recent) { vm.recent.mapNotNull { lib.byKey[it] } }
     val continueWatching = recentEntries.filter { it.kind != Kind.LIVE }.take(20)
     val recentChannels = recentEntries.filter { it.kind == Kind.LIVE }.take(20)
     val myList = remember(lib, favs) { favs.mapNotNull { lib.byKey[it] }.filter { it.kind != Kind.LIVE } }
+    val mem = LocalFocusMemory.current
     val featured = remember(lib) {
-        continueWatching.firstOrNull { it.logo != null }
-            ?: (lib.movies + lib.series).filter { it.logo != null }.shuffled().firstOrNull()
+        mem?.featuredKey?.let { lib.byKey[it] }
+            ?: (continueWatching.firstOrNull { it.logo != null }
+                ?: (lib.movies + lib.series).filter { it.logo != null }.shuffled().firstOrNull()).also { mem?.featuredKey = it?.key }
     }
     val rails = remember(lib) { categoryRails(lib, perKind = 8) }
     val newest = remember(lib) { recentlyAdded(lib.movies + lib.series) }
     val topRated = remember(lib) { bestRated(lib.movies + lib.series) }
 
+    val initialFocus = rememberSaveable(saver = InitialFocus.Saver) { InitialFocus() }
     val exp = vm.accountInfo?.expires
     val daysLeft = exp?.let { ((it - System.currentTimeMillis()) / 86_400_000L).toInt() }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item { if (featured != null) Hero(vm, featured, open) else Spacer(Modifier.height(80.dp)) }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
+        item { if (featured != null) Hero(vm, featured, open, initialFocus) else Spacer(Modifier.height(80.dp)) }
         if (daysLeft != null && daysLeft <= 7) {
             item {
                 Text(
@@ -377,13 +394,24 @@ private fun categoryRails(lib: Library, perKind: Int): List<Pair<String, List<En
 
 /** Grande affiche en haut de l'écran, avec Lecture / Plus d'infos. */
 @Composable
-fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit) {
+fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit, initialFocus: InitialFocus? = null) {
     val ctx = LocalContext.current
     val tv = LocalIsTv.current
     var details by remember(e.key) { mutableStateOf<Details?>(null) }
     LaunchedEffect(e.key) { details = vm.details(e) }
     val playFocus = remember { FocusRequester() }
-    if (tv) LaunchedEffect(Unit) { delay(150); runCatching { playFocus.requestFocus() } }
+    // Le bouton Lecture reçoit le focus UNE seule fois, à l'ouverture de l'écran.
+    // (Avant, il le reprenait chaque fois que l'affiche réapparaissait en mémoire → l'écran remontait tout seul.)
+    val remembered = LocalFocusMemory.current?.key != null
+    if (tv && initialFocus != null && !initialFocus.done && !remembered) {
+        LaunchedEffect(Unit) {
+            delay(150)
+            if (!initialFocus.done) {
+                initialFocus.done = true
+                runCatching { playFocus.requestFocus() }
+            }
+        }
+    }
 
     val inList = e.key in vm.favorites
     // Sur TV : plus haut, et une marge en haut pour que rien ne passe sous le bord de l'écran
@@ -425,7 +453,7 @@ fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit) {
                 Button(
                     onClick = { if (e.url != null) ctx.playEntry(e) else open(e, emptyList()) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                    modifier = Modifier.focusRequester(playFocus).focusGlow(RoundedCornerShape(50), 1.06f),
+                    modifier = Modifier.focusRequester(playFocus).rememberFocus("hero-play").focusGlow(RoundedCornerShape(50), 1.06f),
                 ) {
                     Icon(Icons.Filled.PlayArrow, null)
                     Spacer(Modifier.width(6.dp))
@@ -463,10 +491,16 @@ private fun Catalog(
     cats: List<Category>,
     label: String,
     open: (Entry, List<Entry>) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
 ) {
-    val featured = remember(entries) { entries.filter { it.logo != null }.shuffled().firstOrNull() }
+    val mem = LocalFocusMemory.current
+    val featured = remember(entries) {
+        mem?.featuredKey?.let { k -> entries.firstOrNull { it.key == k } }
+            ?: entries.filter { it.logo != null }.shuffled().firstOrNull().also { mem?.featuredKey = it?.key }
+    }
     val newest = remember(entries) { recentlyAdded(entries) }
     val topRated = remember(entries) { bestRated(entries) }
+    val initialFocus = rememberSaveable(saver = InitialFocus.Saver) { InitialFocus() }
     val rails = remember(entries, cats) {
         val byCat = entries.groupBy { it.categoryId }
         val known = cats.mapNotNull { c -> byCat[c.id]?.let { c.name to it } }
@@ -478,8 +512,8 @@ private fun Catalog(
         EmptyMessage("Aucun contenu dans « $label » chez ton fournisseur.")
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-        item { if (featured != null) Hero(vm, featured, open) else Spacer(Modifier.height(80.dp)) }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
+        item { if (featured != null) Hero(vm, featured, open, initialFocus) else Spacer(Modifier.height(80.dp)) }
         item { Rail("Ajoutés récemment", newest, open) }
         item { Rail("Les mieux notés", topRated, open) }
         items(rails, key = { it.first }) { (title, list) ->
@@ -712,5 +746,14 @@ private fun SearchScreen(lib: Library, open: (Entry, List<Entry>) -> Unit) {
 private fun EmptyMessage(text: String) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+
+/** Mémorise si le focus initial a déjà été donné sur un écran (survit au défilement et à la rotation). */
+class InitialFocus(var done: Boolean = false) {
+    companion object {
+        val Saver: androidx.compose.runtime.saveable.Saver<InitialFocus, Boolean> =
+            androidx.compose.runtime.saveable.Saver(save = { it.done }, restore = { InitialFocus(it) })
     }
 }

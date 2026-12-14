@@ -35,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -121,13 +123,37 @@ fun Modifier.focusGlow(shape: Shape = RoundedCornerShape(8.dp), scale: Float = 1
         .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
 }
 
+// ---------------------------------------------------------------- Mémoire du focus (Fire TV)
+
+/**
+ * Retient, pour une section, l'élément sélectionné et l'affiche mise en avant,
+ * pour revenir exactement au même endroit après une fiche ou un film.
+ */
+class FocusMemory {
+    var key: String? = null
+    var featuredKey: String? = null
+    val requester = androidx.compose.ui.focus.FocusRequester()
+}
+
+val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+/** À placer avant focusGlow/clickable : mémorise l'élément quand il est sélectionné. */
+@Composable
+fun Modifier.rememberFocus(id: String): Modifier {
+    val mem = LocalFocusMemory.current ?: return this
+    return this
+        .then(if (mem.key == id) Modifier.focusRequester(mem.requester) else Modifier)
+        .onFocusChanged { if (it.isFocused) mem.key = id }
+}
+
 // ---------------------------------------------------------------- Cartes
 
 @Composable
-fun PosterCard(e: Entry, width: Dp, progress: Float?, onClick: () -> Unit) {
+fun PosterCard(e: Entry, width: Dp, progress: Float?, id: String = e.key, onClick: () -> Unit) {
     Column(Modifier.width(width)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                .rememberFocus(id)
                 .focusGlow()
                 .clip(RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -168,10 +194,11 @@ fun PosterCard(e: Entry, width: Dp, progress: Float?, onClick: () -> Unit) {
 }
 
 @Composable
-fun ChannelCard(e: Entry, width: Dp, onClick: () -> Unit) {
+fun ChannelCard(e: Entry, width: Dp, id: String = e.key, onClick: () -> Unit) {
     Column(Modifier.width(width)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .rememberFocus(id)
                 .focusGlow()
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF1E1E26))
@@ -195,6 +222,7 @@ fun ChannelCard(e: Entry, width: Dp, onClick: () -> Unit) {
 }
 
 /** Rangée horizontale façon Netflix. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun Rail(
     title: String,
@@ -211,14 +239,16 @@ fun Rail(
             modifier = Modifier.padding(horizontal = pad, vertical = 4.dp),
         )
         LazyRow(
+            // En revenant sur une rangée, on retrouve l'affiche où l'on était (comme Netflix)
+            modifier = Modifier.focusRestorer(),
             contentPadding = PaddingValues(horizontal = pad, vertical = 10.dp),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(if (tv) 16.dp else 8.dp),
         ) {
             items(entries, key = { it.key }) { e ->
                 if (e.kind == Kind.LIVE) {
-                    ChannelCard(e, if (tv) 200.dp else 150.dp) { onOpen(e, entries) }
+                    ChannelCard(e, if (tv) 200.dp else 150.dp, "$title|${e.key}") { onOpen(e, entries) }
                 } else {
-                    PosterCard(e, if (tv) 140.dp else 108.dp, progressOf(e)) { onOpen(e, entries) }
+                    PosterCard(e, if (tv) 140.dp else 108.dp, progressOf(e), "$title|${e.key}") { onOpen(e, entries) }
                 }
             }
         }
