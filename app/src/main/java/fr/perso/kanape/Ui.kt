@@ -243,7 +243,7 @@ fun Rail(
     val pad = hPad()
     Column(Modifier.padding(vertical = 6.dp)) {
         Text(
-            title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            cleanRailTitle(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White,
             modifier = Modifier.padding(horizontal = pad, vertical = 4.dp),
         )
         LazyRow(

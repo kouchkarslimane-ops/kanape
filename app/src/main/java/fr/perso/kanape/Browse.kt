@@ -70,7 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------- Boutons façon Netflix
 
@@ -184,6 +186,7 @@ fun TvBrowse(
     notice: String? = null,
 ) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val mem = LocalFocusMemory.current
     var hero by remember { mutableStateOf(featured != null && (mem?.heroMode ?: true)) }
     fun setHero(v: Boolean) { hero = v; mem?.heroMode = v }
@@ -195,10 +198,12 @@ fun TvBrowse(
     val shown = if (hero || spot == null) featured else spot
     var details by remember { mutableStateOf<Details?>(null) }
     LaunchedEffect(shown?.key) {
-        details = null
-        val s = shown ?: return@LaunchedEffect
-        if (s.kind == Kind.LIVE) return@LaunchedEffect
-        if (!hero) delay(300) // on attend que la sélection se pose avant de charger la fiche
+        val s = shown ?: run { details = null; return@LaunchedEffect }
+        if (s.kind == Kind.LIVE) { details = null; return@LaunchedEffect }
+        // Fiche déjà connue : affichée tout de suite ; sinon on attend que la sélection se pose
+        details = vm.cachedDetails(s)
+        if (details != null) return@LaunchedEffect
+        if (!hero) delay(180)
         details = runCatching { vm.details(s) }.getOrNull()
     }
 
@@ -228,7 +233,7 @@ fun TvBrowse(
                 }
             }
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Night, 0.35f to Color(0xCC141414), 0.7f to Color.Transparent)))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x66141414), 0.25f to Color.Transparent, 0.7f to Color(0x99141414), 1f to Night)))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Night)))
         }
 
         Column(Modifier.fillMaxSize()) {
@@ -256,7 +261,13 @@ fun TvBrowse(
                     contentPadding = PaddingValues(bottom = 60.dp),
                 ) {
                     itemsIndexed(rails, key = { i, r -> "$i|${r.title}" }) { i, r ->
-                        Box(Modifier.onFocusChanged { if (it.hasFocus) focusedRow = i }) {
+                        Box(Modifier.onFocusChanged {
+                            if (it.hasFocus && focusedRow != i) {
+                                focusedRow = i
+                                // Comme Netflix : la rangée sélectionnée se cale en haut, rien de coupé au-dessus
+                                scope.launch { listState.animateScrollToItem(i) }
+                            }
+                        }) {
                             if (r.top10) Top10Rail(r.title, r.entries, open)
                             else Rail(r.title, r.entries, open, r.progress ?: { _: Entry -> null })
                         }
@@ -365,7 +376,7 @@ fun Top10Rail(title: String, entries: List<Entry>, onOpen: (Entry, List<Entry>) 
     val posterW = if (tv) 128.dp else 96.dp
     val numSize = if (tv) 170.sp else 120.sp
     Column(Modifier.padding(vertical = 6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+        Text(cleanRailTitle(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White,
             modifier = Modifier.padding(horizontal = pad, vertical = 4.dp))
         LazyRow(
             modifier = Modifier.focusRestorer(),
@@ -387,4 +398,18 @@ fun Top10Rail(title: String, entries: List<Entry>, onOpen: (Entry, List<Entry>) 
             }
         }
     }
+}
+
+
+/** Nom de catégorie sans les étiquettes du fournisseur : « SRS - DISNEY+ KIDS (FR) » → « Disney+ Kids ». */
+fun cleanRailTitle(raw: String): String {
+    var t = raw.trim()
+    t = t.replace(Regex("^(?:[A-Z0-9]{2,5}\\s*[-|:]\\s*)+"), "")
+    t = t.replace(Regex("\\s*[\\[(](?:FR|EN|VF|VO|VOST|VOSTFR|MULTI|FRENCH)[\\])]\\s*$", RegexOption.IGNORE_CASE), "")
+    t = t.trim().ifEmpty { raw.trim() }
+    // TOUT EN MAJUSCULES → Première lettre de chaque mot en capitale
+    if (t.any { it.isLetter() } && t == t.uppercase()) {
+        t = t.lowercase().split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+    }
+    return t
 }

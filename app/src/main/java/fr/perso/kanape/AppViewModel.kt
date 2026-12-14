@@ -56,6 +56,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     private val detailsCache = HashMap<String, Details>()
+
+    /** Fiche déjà chargée (sans réseau), ou null. */
+    fun cachedDetails(e: Entry): Details? = detailsCache[e.key]
     private var loadJob: Job? = null
 
     val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeId } ?: profiles.firstOrNull()
