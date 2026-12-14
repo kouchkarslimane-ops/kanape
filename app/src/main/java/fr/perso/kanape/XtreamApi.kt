@@ -23,8 +23,8 @@ class XtreamApi(private val acc: Account.Xtream) {
         Http.getText("$base/player_api.php?username=$qUser&password=$qPass$params")
 
     /** Vérifie le compte avec un agent donné (essai rapide). */
-    fun checkAuth(ua: String? = null) {
-        val text = Http.getText("$base/player_api.php?username=$qUser&password=$qPass", ua, quick = ua != null)
+    fun checkAuth(ua: String? = null, quick: Boolean = false) {
+        val text = Http.getText("$base/player_api.php?username=$qUser&password=$qPass", ua, quick = quick)
         val json = try {
             JSONObject(text.trim())
         } catch (e: org.json.JSONException) {
@@ -48,26 +48,60 @@ class XtreamApi(private val acc: Account.Xtream) {
          * (adresse avec le bon port) et retient l'agent dans [Http.userAgent].
          */
         fun connect(acc: Account.Xtream): Account.Xtream {
-            var last: Exception? = null
-            candidates(acc.server).forEachIndexed { i, server ->
-                val agents = if (i == 0) Http.USER_AGENTS else Http.USER_AGENTS.take(3)
-                for (ua in agents) {
-                    val fixed = acc.copy(server = server)
+            val urls = candidates(acc.server)
+            val main = acc.copy(server = urls.first())
+            var firstError: Exception? = null
+
+            // 1) Exactement comme la première version : adresse telle quelle, agent VLC, délais normaux.
+            //    Les erreurs 5xx sont souvent passagères (serveur surchargé) : on réessaie un peu plus tard.
+            for (attempt in 0 until 3) {
+                try {
+                    XtreamApi(main).checkAuth(Http.USER_AGENTS[0], quick = false)
+                    Http.userAgent = Http.USER_AGENTS[0]
+                    return main
+                } catch (e: AuthRefused) {
+                    throw e
+                } catch (e: HttpError) {
+                    if (firstError == null) firstError = e
+                    if (e.code !in 500..599) break
+                    Thread.sleep(1500L * (attempt + 1))
+                } catch (e: java.net.UnknownHostException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (firstError == null) firstError = e
+                    break
+                }
+            }
+
+            // 2) Même adresse, autres façons de se présenter (si le serveur refuse l'agent).
+            for (ua in Http.USER_AGENTS.drop(1)) {
+                try {
+                    XtreamApi(main).checkAuth(ua, quick = false)
+                    Http.userAgent = ua
+                    return main
+                } catch (e: AuthRefused) {
+                    throw e
+                } catch (e: Exception) {
+                    // on garde la première erreur, la plus parlante
+                }
+            }
+
+            // 3) Seulement si le serveur ne répondait pas du tout et qu'aucun port n'est indiqué : ports courants.
+            val noAnswer = firstError is java.net.ConnectException || firstError is java.net.SocketTimeoutException
+            if (noAnswer) {
+                for (server in urls.drop(1)) {
                     try {
-                        XtreamApi(fixed).checkAuth(ua)
-                        Http.userAgent = ua
-                        return fixed
+                        val alt = acc.copy(server = server)
+                        XtreamApi(alt).checkAuth(Http.USER_AGENTS[0], quick = true)
+                        Http.userAgent = Http.USER_AGENTS[0]
+                        return alt
                     } catch (e: AuthRefused) {
                         throw e
-                    } catch (e: Exception) {
-                        // Serveur introuvable : inutile d'essayer d'autres agents sur cette adresse
-                        if (e is java.net.UnknownHostException && i == 0) throw e
-                        if (last == null || last !is HttpError || e is HttpError) last = e
-                        if (e is java.net.ConnectException || e is java.net.SocketTimeoutException) break
+                    } catch (_: Exception) {
                     }
                 }
             }
-            throw last ?: IOException("Connexion impossible")
+            throw firstError ?: IOException("Connexion impossible")
         }
 
         private fun candidates(raw: String): List<String> {

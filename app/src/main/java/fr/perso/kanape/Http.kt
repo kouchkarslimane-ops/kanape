@@ -20,9 +20,9 @@ object Http {
      * (ils répondent alors 403, 513, 884…) : on les essaie dans l'ordre et on garde celle qui marche.
      */
     val USER_AGENTS = listOf(
+        "VLC/3.0.20 LibVLC/3.0.20",   // celui de la première version, qui fonctionnait
         "IPTVSmartersPro",
         "TiviMate/5.1.6 (Android 11)",
-        "VLC/3.0.20 LibVLC/3.0.20",
         "Mozilla/5.0 (Linux; Android 11; AFTKA) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
         "okhttp/4.12.0",
     )
@@ -82,8 +82,10 @@ object Http {
         is HttpError -> when (e.code) {
             401, 403 -> "Le serveur refuse l'accès (code ${e.code}). Vérifie l'identifiant et le mot de passe, ou que ton abonnement est actif."
             404 -> "Adresse introuvable (code 404). Vérifie l'adresse du serveur et son port, par exemple http://serveur.com:8080."
-            else -> "Le serveur refuse la connexion (code ${e.code}). Kanapé a essayé plusieurs modes de connexion et ports courants. " +
-                "Vérifie l'adresse exacte donnée par ton fournisseur, avec son port (par exemple :8080), ou si ton abonnement est actif."
+            in 500..599 -> "Le serveur de ton fournisseur ne répond pas correctement en ce moment (code ${e.code}). " +
+                "Ce n'est pas un problème d'identifiants : réessaie dans quelques minutes. Si une autre application IPTV n'y arrive pas non plus, le souci vient du fournisseur."
+            else -> "Le serveur refuse la connexion (code ${e.code}). Vérifie l'adresse exacte donnée par ton fournisseur, " +
+                "avec son port (par exemple :8080), ou si ton abonnement est actif."
         }
         is UnknownHostException -> "Serveur introuvable. Vérifie l'adresse et ta connexion internet."
         is SocketTimeoutException -> "Le serveur ne répond pas. Réessaie dans un instant ou vérifie le port de l'adresse."
