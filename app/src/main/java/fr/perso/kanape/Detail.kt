@@ -179,7 +179,7 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                         Text("Ma liste")
                     }
                     FilledTonalButton(
-                        onClick = { ctx.openTrailer(details?.trailer, e.name) },
+                        onClick = { ctx.openTrailer(details?.trailer, e.title) },
                         modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.06f),
                     ) {
                         Text("▶  Bande-annonce")
@@ -319,11 +319,15 @@ fun Context.openTrailer(trailer: String?, title: String) {
     val idRe = Regex("""(?:v=|youtu\.be/|embed/|shorts/)([A-Za-z0-9_-]{11})""")
     val raw = trailer?.trim().orEmpty()
     val id = idRe.find(raw)?.groupValues?.get(1) ?: raw.takeIf { Regex("^[A-Za-z0-9_-]{11}$").matches(it) }
+    // Bande-annonce connue : lecture directe dans Kanapé
+    if (id != null) {
+        TrailerActivity.start(this, id)
+        return
+    }
+    // Sinon, recherche sur YouTube (le fournisseur n'a pas donné de lien pour ce titre)
+    Toast.makeText(this, "Pas de bande-annonce fournie pour ce titre : recherche sur YouTube…", Toast.LENGTH_SHORT).show()
     val query = Uri.encode("$title bande annonce")
-    val intents = if (id != null) listOf(
-        Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$id")),
-        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id")),
-    ) else listOf(
+    val intents = listOf(
         Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$query")),
     )
     for (i in intents) {
