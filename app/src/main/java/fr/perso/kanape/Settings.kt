@@ -251,7 +251,7 @@ fun SettingsScreen(vm: AppViewModel) {
                 onClick = {
                     when {
                         vm.adultUnlocked -> vm.lockAdult()
-                        s.pin.isBlank() -> pinMode = "create"
+                        s.pin.isBlank() -> pinMode = "createUnlock"
                         else -> pinMode = "unlock"
                     }
                 },
@@ -330,10 +330,13 @@ fun SettingsScreen(vm: AppViewModel) {
     }
     pinMode?.let { mode ->
         PinDialog(
-            title = if (mode == "create") "Choisis un code parental à 4 chiffres" else "Code parental",
+            title = if (mode == "unlock") "Code parental" else "Choisis un code parental à 4 chiffres",
             onDone = { code ->
-                if (mode == "create") {
-                    vm.setPin(code); pinMode = null; true
+                if (mode != "unlock") {
+                    vm.setPin(code)
+                    // Code créé depuis « Contenus adultes » : on les affiche tout de suite
+                    if (mode == "createUnlock") vm.unlockAdult(code)
+                    pinMode = null; true
                 } else {
                     val ok = vm.unlockAdult(code)
                     if (ok) pinMode = null
