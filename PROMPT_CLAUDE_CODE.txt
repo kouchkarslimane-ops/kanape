@@ -1,0 +1,1 @@
+Lis CLAUDE.md. Compile ce projet Android en APK de debug : vérifie Java et le SDK Android (aide-moi à les installer s'ils manquent), lance la compilation et corrige toutes les erreurs jusqu'à ce que l'APK soit généré. Ensuite, aide-moi à l'installer sur mon téléphone (USB) et sur ma Fire TV (ADB par le Wi-Fi), en m'expliquant chaque manipulation à faire sur la télé.

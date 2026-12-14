@@ -1,0 +1,259 @@
+package fr.perso.kanape
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+
+@Composable
+fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val tv = LocalIsTv.current
+    val isSeries = e.kind == Kind.SERIES && e.url == null
+
+    var details by remember(e.key) { mutableStateOf<Details?>(null) }
+    var episodes by remember(e.key) { mutableStateOf<List<Episode>?>(null) }
+    var error by remember(e.key) { mutableStateOf<String?>(null) }
+    var season by remember(e.key) { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(e.key) {
+        try {
+            if (isSeries) {
+                val (d, eps) = vm.seriesInfo(e)
+                details = d
+                episodes = eps
+                season = eps.minOfOrNull { it.season }
+            } else {
+                details = vm.details(e)
+            }
+        } catch (ex: Exception) {
+            error = ex.message ?: "Erreur de chargement"
+        }
+    }
+
+    val eps = episodes
+    // Prochain épisode à regarder : le premier commencé, sinon le premier.
+    val nextEp = remember(eps, vm.tick) {
+        eps?.firstOrNull { vm.progress(it.url) != null } ?: eps?.firstOrNull()
+    }
+    val playFocus = remember { FocusRequester() }
+    if (tv) LaunchedEffect(e.key) { delay(200); runCatching { playFocus.requestFocus() } }
+
+    fun playEpisodes(list: List<Episode>, index: Int) {
+        ctx.play(list.map { Playable("${e.name} · ${it.title}", it.url, false, e.key, e.logo) }, index)
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(bottom = 40.dp),
+    ) {
+        item {
+            Box(Modifier.fillMaxWidth().height(if (tv) 340.dp else 300.dp)) {
+                AsyncImage(
+                    model = details?.backdrop ?: e.logo, contentDescription = null,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                )
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0x55000000), 1f to Night)))
+                if (tv) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Night, 0.65f to Color.Transparent)))
+                if (!tv) {
+                    IconButton(onClick = onBack, modifier = Modifier.statusBarsPadding().padding(4.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = Color.White)
+                    }
+                }
+                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = hPad(), vertical = 12.dp)) {
+                    Text(
+                        e.name, style = if (tv) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Black, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = listOfNotNull(
+                        details?.year, details?.duration, details?.genre, details?.rating?.let { "★ $it" },
+                        if (isSeries) eps?.map { it.season }?.distinct()?.size?.let { if (it > 1) "$it saisons" else "1 saison" } else null,
+                    ).joinToString("  ·  ")
+                    if (meta.isNotBlank()) Text(meta, color = Color(0xFFCFCFD6), maxLines = 1)
+                }
+            }
+        }
+
+        item {
+            Column(Modifier.padding(horizontal = hPad()).widthIn(max = 760.dp)) {
+                val movieProgress = if (!isSeries) vm.progress(e.url) else null
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        onClick = onPlay@{
+                            if (isSeries) {
+                                val all = eps ?: return@onPlay
+                                val target = nextEp ?: return@onPlay
+                                val list = all.filter { it.season == target.season }
+                                playEpisodes(list, list.indexOf(target).coerceAtLeast(0))
+                            } else ctx.playEntry(e)
+                        },
+                        enabled = !isSeries || !eps.isNullOrEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                        modifier = Modifier.focusRequester(playFocus).focusGlow(RoundedCornerShape(50), 1.06f),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null)
+                        Spacer(Modifier.width(6.dp))
+                        val resume = if (isSeries) nextEp?.let { vm.progress(it.url) } != null else movieProgress != null
+                        Text(
+                            when {
+                                isSeries && nextEp != null && resume -> "Reprendre S${nextEp.season} É${nextEp.number}"
+                                isSeries && nextEp != null -> "Lecture S${nextEp.season} É${nextEp.number}"
+                                resume -> "Reprendre"
+                                else -> "Lecture"
+                            },
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    val inList = e.key in vm.favorites
+                    FilledTonalButton(
+                        onClick = { vm.toggleFavorite(e) },
+                        modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.06f),
+                    ) {
+                        Icon(if (inList) Icons.Filled.Check else Icons.Filled.Add, null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ma liste")
+                    }
+                }
+                if (movieProgress != null) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { movieProgress }, color = Accent, trackColor = Color(0x33FFFFFF),
+                        modifier = Modifier.fillMaxWidth(0.5f).height(4.dp).clip(RoundedCornerShape(2.dp)),
+                    )
+                }
+                details?.plot?.let {
+                    Spacer(Modifier.height(14.dp))
+                    Text(it, color = Color(0xFFDADAE0), style = MaterialTheme.typography.bodyMedium)
+                }
+                error?.let {
+                    Spacer(Modifier.height(14.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        if (isSeries) {
+            when {
+                eps == null && error == null -> item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Accent)
+                    }
+                }
+                eps != null && eps.isEmpty() -> item {
+                    Text("Aucun épisode trouvé.", modifier = Modifier.padding(hPad()))
+                }
+                eps != null -> {
+                    val seasons = eps.map { it.season }.distinct().sorted()
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = hPad(), vertical = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(seasons) { s ->
+                                FilterChip(
+                                    selected = season == s, onClick = { season = s },
+                                    label = { Text("Saison $s") },
+                                    modifier = Modifier.focusGlow(RoundedCornerShape(8.dp), 1.05f),
+                                )
+                            }
+                        }
+                    }
+                    val list = eps.filter { it.season == season }
+                    itemsIndexed(list, key = { _, ep -> ep.id }) { i, ep ->
+                        EpisodeRow(ep, e.logo, vm.progress(ep.url)) { playEpisodes(list, i) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(ep: Episode, fallback: String?, progress: Float?, onClick: () -> Unit) {
+    val tv = LocalIsTv.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = hPad(), vertical = 6.dp)
+            .focusGlow(RoundedCornerShape(10.dp), 1.02f)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(if (tv) 200.dp else 140.dp).aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(8.dp)).background(Color(0xFF1E1E26)),
+        ) {
+            AsyncImage(
+                model = ep.image ?: fallback, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Icon(
+                Icons.Filled.PlayArrow, null, tint = Color.White,
+                modifier = Modifier.align(Alignment.Center).background(Color(0x88000000), RoundedCornerShape(50)).padding(6.dp),
+            )
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress }, color = Accent, trackColor = Color(0x66FFFFFF),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(
+            if (ep.number > 0) "${ep.number}. ${ep.title}" else ep.title,
+            maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+        )
+    }
+}
