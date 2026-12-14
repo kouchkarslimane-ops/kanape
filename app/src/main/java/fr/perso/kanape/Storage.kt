@@ -88,13 +88,14 @@ class Storage(context: Context) {
             autoNext = o.optBoolean("autoNext", d.autoNext),
             splash = o.optBoolean("splash", d.splash),
             format = o.optInt("format", d.format),
+            pin = o.optString("pin", d.pin),
         )
     }
 
     fun saveSettings(s: AppSettings) {
         val o = JSONObject()
             .put("quality", s.quality.name).put("subtitles", s.subtitles).put("audio", s.audio)
-            .put("upIsNext", s.upIsNext).put("autoNext", s.autoNext).put("splash", s.splash).put("format", s.format)
+            .put("upIsNext", s.upIsNext).put("autoNext", s.autoNext).put("splash", s.splash).put("format", s.format).put("pin", s.pin)
         prefs.edit().putString("settings", o.toString()).apply()
     }
 

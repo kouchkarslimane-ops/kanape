@@ -138,6 +138,10 @@ fun SettingsScreen(vm: AppViewModel) {
     var choice by remember { mutableStateOf<Choice<*>?>(null) }
     var renaming by remember { mutableStateOf<Profile?>(null) }
     var deleting by remember { mutableStateOf<Profile?>(null) }
+    // Code parental : "create" = créer/modifier, "unlock" = déverrouiller les contenus adultes
+    var pinMode by remember { mutableStateOf<String?>(null) }
+    val info = vm.accountInfo
+    val lib = vm.library
 
     val subtitleOptions = listOf("off" to "Désactivés") + LANGUAGES
     val formats = listOf(0 to "Adapter à l'écran", 1 to "Remplir (rogne les bords)", 2 to "Étirer")
@@ -149,6 +153,39 @@ fun SettingsScreen(vm: AppViewModel) {
         item {
             Text("Réglages", color = Color.White, fontSize = if (tv) 36.sp else 28.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
+        }
+
+        if (info != null) {
+            item { SectionTitle("Mon abonnement") }
+            item {
+                val now = System.currentTimeMillis()
+                SettingRow("Statut", buildString {
+                    append(if (info.status.equals("Active", true) || info.status.isBlank()) "Actif" else info.status)
+                    if (info.trial) append(" · période d'essai")
+                }, onClick = {})
+                SettingRow("Expiration", info.expires?.let { exp ->
+                    val days = ((exp - now) / 86_400_000L).toInt()
+                    val date = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.FRENCH).format(java.util.Date(exp))
+                    when {
+                        days < 0 -> "Expiré le $date"
+                        days == 0 -> "Expire aujourd'hui ($date)"
+                        else -> "$date · dans $days jour${if (days > 1) "s" else ""}"
+                    }
+                } ?: "Illimité", trailing = {
+                    val exp = info.expires
+                    if (exp != null && exp - now < 7 * 86_400_000L) Text("Bientôt", color = Accent, fontWeight = FontWeight.Bold)
+                }, onClick = {})
+                if (info.maxConnections > 0) {
+                    SettingRow(
+                        "Écrans",
+                        "${info.activeConnections} utilisé${if (info.activeConnections > 1) "s" else ""} sur ${info.maxConnections} autorisé${if (info.maxConnections > 1) "s" else ""}",
+                        onClick = {},
+                    )
+                }
+                info.created?.let {
+                    SettingRow("Abonné depuis", java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.FRENCH).format(java.util.Date(it)), onClick = {})
+                }
+            }
         }
 
         item { SectionTitle("Comptes") }
@@ -197,6 +234,31 @@ fun SettingsScreen(vm: AppViewModel) {
             ToggleRow("Épisode suivant automatique", s.autoNext) { v -> vm.updateSettings { it.copy(autoNext = v) } }
         }
 
+        item { SectionTitle("Contrôle parental") }
+        item {
+            SettingRow(
+                "Code parental",
+                if (s.pin.isBlank()) "Aucun code : crée-en un pour protéger les contenus adultes" else "Code à 4 chiffres enregistré · modifier",
+                onClick = { pinMode = "create" },
+            )
+            SettingRow(
+                "Contenus adultes",
+                when {
+                    vm.adultUnlocked -> "Visibles jusqu'à la fermeture de l'app · masquer"
+                    vm.hiddenAdult > 0 -> "Masqués (${vm.hiddenAdult}) · afficher avec le code"
+                    else -> "Masqués · aucun contenu adulte détecté"
+                },
+                onClick = {
+                    when {
+                        vm.adultUnlocked -> vm.lockAdult()
+                        s.pin.isBlank() -> pinMode = "create"
+                        else -> pinMode = "unlock"
+                    }
+                },
+            )
+            Note("Les contenus marqués adultes par ton fournisseur, ou rangés dans une catégorie « Adultes », « XXX », « +18 »…, sont masqués partout.")
+        }
+
         item { SectionTitle("Télécommande") }
         item {
             SettingRow("Sens du zapping", if (s.upIsNext) "▲ = chaîne suivante" else "▲ = chaîne précédente", onClick = {
@@ -211,9 +273,40 @@ fun SettingsScreen(vm: AppViewModel) {
             ToggleRow("Logo animé à l'ouverture", s.splash) { v -> vm.updateSettings { it.copy(splash = v) } }
         }
 
+        item { SectionTitle("Diagnostic du compte") }
+        item {
+            if (lib == null) {
+                SettingRow("Diagnostic", "Disponible une fois ta liste chargée", onClick = {})
+            } else {
+                val epgSample = rememberEpg(lib.live.firstOrNull()?.id?.takeIf { Epg.available })
+                val replay = lib.live.filter { it.archiveDays > 0 }
+                info?.let {
+                    SettingRow("Serveur", it.serverUrl.ifBlank { "—" } + (it.timezone?.let { tz -> " · fuseau $tz" } ?: ""), onClick = {})
+                    SettingRow("Formats de flux autorisés",
+                        if (it.formats.isEmpty()) "Non précisé (Kanapé utilise ${XtreamApi.liveExt})" else it.formats.joinToString(", ") + " · Kanapé utilise ${XtreamApi.liveExt}",
+                        onClick = {})
+                }
+                SettingRow("Chaînes", buildString {
+                    append("${lib.live.size} chaînes")
+                    if (lib.live.any { it.num > 0 }) append(" · numérotées")
+                }, onClick = {})
+                SettingRow("Replay", if (replay.isEmpty()) "Aucune chaîne avec replay" else
+                    "${replay.size} chaîne${if (replay.size > 1) "s" else ""} · jusqu'à ${replay.maxOf { it.archiveDays }} jours en arrière", onClick = {})
+                SettingRow("Programme TV", when {
+                    !Epg.available -> "Indisponible (playlist M3U)"
+                    epgSample.isNotEmpty() -> "Fourni par le serveur"
+                    else -> "Vérification… ou non fourni pour la 1re chaîne"
+                }, onClick = {})
+                if (lib.radios.isNotEmpty()) SettingRow("Radios", "${lib.radios.size} stations", onClick = {})
+                SettingRow("Films", "${lib.movies.size} films · ${lib.movies.count { it.rating > 0 }} avec note · ${lib.movies.count { it.added > 0 }} avec date d'ajout", onClick = {})
+                SettingRow("Séries", "${lib.series.size} séries · ${lib.series.count { it.added > 0 }} avec date de mise à jour", onClick = {})
+                SettingRow("Contenus adultes", if (vm.adultUnlocked) "Affichés" else "${vm.hiddenAdult} masqués", onClick = {})
+            }
+        }
+
         item { SectionTitle("À propos") }
         item {
-            SettingRow("Kanapé", "Version 1.1 · lecteur personnel · aucune publicité, aucun suivi", onClick = {})
+            SettingRow("Kanapé", "Version 1.3 · lecteur personnel · aucune publicité, aucun suivi", onClick = {})
             SettingRow("Actualiser ma liste", "Recharger les chaînes, films et séries", onClick = { vm.reload() })
         }
     }
@@ -233,6 +326,21 @@ fun SettingsScreen(vm: AppViewModel) {
             text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
             confirmButton = { TextButton(onClick = { vm.renameProfile(p.id, text); renaming = null }) { Text("Enregistrer", color = Color.White) } },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Annuler", color = Muted) } },
+        )
+    }
+    pinMode?.let { mode ->
+        PinDialog(
+            title = if (mode == "create") "Choisis un code parental à 4 chiffres" else "Code parental",
+            onDone = { code ->
+                if (mode == "create") {
+                    vm.setPin(code); pinMode = null; true
+                } else {
+                    val ok = vm.unlockAdult(code)
+                    if (ok) pinMode = null
+                    ok
+                }
+            },
+            onDismiss = { pinMode = null },
         )
     }
     deleting?.let { p ->
@@ -335,5 +443,59 @@ private fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, curr
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fermer", color = Color.White) } },
+    )
+}
+
+
+/**
+ * Saisie d'un code à 4 chiffres avec un pavé numérique utilisable à la télécommande.
+ * [onDone] renvoie faux si le code est refusé (le pavé se vide et affiche « Code incorrect »).
+ */
+@Composable
+fun PinDialog(title: String, onDone: (String) -> Boolean, onDismiss: () -> Unit) {
+    var code by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { first.requestFocus() } }
+    fun press(k: String) {
+        wrong = false
+        when (k) {
+            "⌫" -> code = code.dropLast(1)
+            "OK" -> if (code.length == 4) { if (!onDone(code)) { wrong = true; code = "" } }
+            else -> if (code.length < 4) {
+                code += k
+                if (code.length == 4 && !onDone(code)) { wrong = true; code = "" }
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF232323),
+        title = { Text(title, color = Color.White) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    repeat(4) { i ->
+                        Box(Modifier.size(18.dp).clip(RoundedCornerShape(50)).background(if (i < code.length) Color.White else Color(0xFF555555)))
+                    }
+                }
+                Text(if (wrong) "Code incorrect" else " ", color = Accent, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
+                listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("⌫", "0", "OK")).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 5.dp)) {
+                        row.forEach { k ->
+                            Box(
+                                Modifier.size(width = 64.dp, height = 52.dp)
+                                    .then(if (k == "1") Modifier.focusRequester(first) else Modifier)
+                                    .focusGlow(RoundedCornerShape(8.dp), 1.08f)
+                                    .clip(RoundedCornerShape(8.dp)).background(Color(0xFF333333))
+                                    .clickable { press(k) },
+                                contentAlignment = Alignment.Center,
+                            ) { Text(k, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Annuler", color = Color.White) } },
     )
 }

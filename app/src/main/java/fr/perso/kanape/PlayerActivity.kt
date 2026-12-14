@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -210,6 +211,7 @@ private fun PlayerScreen(
     var lastIndex by rememberSaveable { mutableIntStateOf(startIndex) }   // pour ◀ « chaîne précédente »
     var mode by rememberSaveable { mutableIntStateOf(settings.format.coerceIn(0, 2)) }
     var panelOpen by remember { mutableStateOf(false) }    // Audio, sous-titres, qualité, image
+    var typed by remember { mutableStateOf("") }            // numéro de chaîne en cours de saisie
     var tracks by remember { mutableStateOf(player.currentTracks) }
     var videoHeight by remember { mutableIntStateOf(0) }
     var banner by remember { mutableStateOf(true) }        // bandeau d'infos (direct)
@@ -259,6 +261,29 @@ private fun PlayerScreen(
         }
         player.prepare()
         player.playWhenReady = true
+    }
+
+    // ---- Saisie d'un numéro de chaîne : on attend 1,5 s après le dernier chiffre
+    LaunchedEffect(typed) {
+        if (typed.isEmpty()) return@LaunchedEffect
+        delay(1_500)
+        val n = typed.toIntOrNull() ?: 0
+        typed = ""
+        val here = items.indexOfFirst { it.num == n }
+        if (here >= 0) {
+            zapTo(here)
+        } else {
+            val all = PlayQueue.allLive
+            val there = all.indexOfFirst { it.num == n }
+            if (there >= 0) {
+                // Chaîne hors de la catégorie actuelle : on bascule sur la liste complète
+                PlayQueue.items = all
+                PlayQueue.index = there
+                activity.recreate()
+            } else {
+                toast = "Pas de chaîne n° $n"
+            }
+        }
     }
 
     // ---- Masquage automatique du bandeau et des messages
@@ -349,6 +374,15 @@ private fun PlayerScreen(
             }
 
             if (live) {
+                val digit = when (code) {
+                    in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> code - KeyEvent.KEYCODE_0
+                    in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> code - KeyEvent.KEYCODE_NUMPAD_0
+                    else -> -1
+                }
+                if (digit >= 0) {
+                    if (down && typed.length < 4) typed += digit.toString()
+                    return@handler true
+                }
                 val next = if (settings.upIsNext) 1 else -1
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP,
@@ -454,7 +488,7 @@ private fun PlayerScreen(
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            ChannelBanner(item, index + 1, tv, videoHeight)
+            ChannelBanner(item, if (item.num > 0) item.num else index + 1, tv, videoHeight)
         }
 
         // ---- Barre du haut (téléphone en direct, ou commandes visibles en VOD)
@@ -499,6 +533,30 @@ private fun PlayerScreen(
             ChannelList(items, index, tv,
                 onPick = { i -> zapTo(i); listOpen = false },
                 onDismiss = { listOpen = false })
+        }
+
+        // ---- Radio : pas d'image, on affiche le logo en grand
+        if (item.radio) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(if (tv) 220.dp else 150.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xFF1C1C1C)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AsyncImage(item.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(20.dp))
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(item.title, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+                Text("Radio", color = Color(0xFF9A9A9A))
+            }
+        }
+
+        // ---- Numéro de chaîne tapé
+        if (typed.isNotEmpty()) {
+            Text(
+                typed, color = Color.White, fontWeight = FontWeight.Black, fontSize = 56.sp,
+                modifier = Modifier.align(Alignment.TopEnd).padding(32.dp)
+                    .background(Color(0xCC000000), RoundedCornerShape(12.dp)).padding(horizontal = 22.dp, vertical = 6.dp),
+            )
         }
 
         // ---- Audio, sous-titres, qualité, format (touche ≡)
@@ -671,7 +729,7 @@ private fun ChannelList(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("${i + 1}", color = if (selected) Accent else Color(0xFF8A8A95), modifier = Modifier.width(48.dp))
+                        Text("${if (p.num > 0) p.num else i + 1}", color = if (selected) Accent else Color(0xFF8A8A95), modifier = Modifier.width(52.dp), maxLines = 1)
                         AsyncImage(
                             model = p.logo, contentDescription = null, contentScale = ContentScale.Fit,
                             modifier = Modifier.size(width = 56.dp, height = 34.dp),

@@ -149,6 +149,14 @@ fun PosterCard(e: Entry, width: Dp, progress: Float?, onClick: () -> Unit) {
                     color = Accent, trackColor = Color(0x66FFFFFF),
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp),
                 )
+            } else if (e.added > 0 && System.currentTimeMillis() - e.added < 10 * 86_400_000L) {
+                // Ruban rouge façon Netflix
+                Text(
+                    if (e.kind == Kind.SERIES) "Nouvel épisode" else "Nouveau",
+                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1,
+                    modifier = Modifier.align(Alignment.BottomCenter).background(Accent, RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
             }
         }
         Spacer(Modifier.height(6.dp))

@@ -33,6 +33,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var library by mutableStateOf<Library?>(null)
         private set
+    /** Bibliothèque complète, contenus adultes compris. */
+    private var fullLibrary: Library? = null
+    /** Abonnement (expiration, écrans…) ; null pour une playlist M3U. */
+    var accountInfo by mutableStateOf<AccountInfo?>(null)
+        private set
+    /** Contenus adultes visibles jusqu'à la fermeture de l'app (après le code parental). */
+    var adultUnlocked by mutableStateOf(false)
+        private set
+    val hiddenAdult: Int get() = if (adultUnlocked) 0 else (fullLibrary?.adultCount ?: 0)
     var loading by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
@@ -85,6 +94,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         profileChosen = true
         if (changed) {
             library = null
+            fullLibrary = null
+            accountInfo = null
+            adultUnlocked = false
             load(p.account)
         }
     }
@@ -137,6 +149,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         storage.saveSettings(settings)
     }
 
+    // ---------------------------------------------------------------- Contrôle parental
+
+    private fun applyFilter() {
+        library = fullLibrary?.let { if (adultUnlocked) it else it.withoutAdult() }
+    }
+
+    /** Vrai si le code est bon : les contenus adultes deviennent visibles jusqu'à la fermeture de l'app. */
+    fun unlockAdult(pin: String): Boolean {
+        if (settings.pin.isBlank() || pin != settings.pin) return false
+        adultUnlocked = true
+        applyFilter()
+        return true
+    }
+
+    fun lockAdult() {
+        adultUnlocked = false
+        applyFilter()
+    }
+
+    fun setPin(pin: String) = updateSettings { it.copy(pin = pin) }
+
     // ---------------------------------------------------------------- Chargement
 
     fun reload() {
@@ -149,23 +182,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             loading = true
             error = null
             try {
-                val (fixed, lib) = withContext(Dispatchers.IO) {
+                val (fixed, lib, info) = withContext(Dispatchers.IO) {
                     when (acc) {
                         is Account.Xtream -> {
-                            val ok = XtreamApi.connect(acc)
-                            ok to XtreamApi(ok).loadLibrary()
+                            val (ok, inf) = XtreamApi.connect(acc)
+                            Triple(ok, XtreamApi(ok).loadLibrary(), inf)
                         }
-                        is Account.M3u -> acc to Http.readLines(acc.url.trim()) { M3uParser.parse(it) }
+                        is Account.M3u -> Triple(acc, Http.readLines(acc.url.trim()) { M3uParser.parse(it) }, null)
                     }
                 }
                 Epg.account = fixed as? Account.Xtream
+                accountInfo = info
                 if (onSuccess != null) onSuccess(fixed)
                 else if (fixed != acc) {
                     // Adresse corrigée (port trouvé) : on l'enregistre pour la prochaine fois
                     profiles = profiles.map { if (it.account == acc) it.copy(account = fixed) else it }
                     storage.saveProfiles(profiles)
                 }
-                library = lib
+                fullLibrary = lib
+                applyFilter()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -188,7 +223,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 when (e.kind) {
                     Kind.MOVIE -> XtreamApi(acc).vodInfo(e.id)
-                    Kind.SERIES -> if (e.url == null) XtreamApi(acc).seriesInfo(e.id).first else null
+                    Kind.SERIES -> if (e.url == null) XtreamApi(acc).seriesInfo(e.id).details else null
                     Kind.LIVE -> null
                 }
             }.getOrNull()
@@ -197,11 +232,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return d
     }
 
-    suspend fun seriesInfo(series: Entry): Pair<Details?, List<Episode>> = withContext(Dispatchers.IO) {
-        val acc = account as? Account.Xtream ?: return@withContext null to emptyList<Episode>()
-        val (d, eps) = XtreamApi(acc).seriesInfo(series.id)
-        detailsCache[series.key] = d
-        d to eps
+    suspend fun seriesInfo(series: Entry): SeriesInfo? = withContext(Dispatchers.IO) {
+        val acc = account as? Account.Xtream ?: return@withContext null
+        val info = XtreamApi(acc).seriesInfo(series.id)
+        detailsCache[series.key] = info.details
+        info
+    }
+
+    /** Adresse de replay d'une émission passée. */
+    fun replayUrl(channel: Entry, p: Program): String? {
+        val acc = account as? Account.Xtream ?: return null
+        return XtreamApi(acc).replayUrl(channel.id, p)
     }
 
     /** Titres du même genre : même catégorie d'abord, puis même genre si la fiche est connue. */

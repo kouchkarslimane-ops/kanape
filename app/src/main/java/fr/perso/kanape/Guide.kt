@@ -93,7 +93,9 @@ fun GuideScreen(vm: AppViewModel, lib: Library) {
     val windowEnd = windowStart + windowMinutes * 60_000L
     var selected by remember { mutableStateOf<Pair<Entry, Program?>?>(null) }
 
-    fun shift(h: Int) { offsetHours = (offsetHours + h).coerceIn(-2, 24) }
+    // On peut remonter dans le temps jusqu'à la durée de replay la plus longue (7 jours max)
+    val maxBackHours = (channels.maxOfOrNull { it.archiveDays } ?: 0).coerceIn(0, 7) * 24
+    fun shift(h: Int) { offsetHours = (offsetHours + h).coerceIn(-maxOf(2, maxBackHours), 24) }
 
     Column(
         Modifier.fillMaxSize()
@@ -161,6 +163,11 @@ fun GuideScreen(vm: AppViewModel, lib: Library) {
                             onSelect = { p -> selected = c to p },
                             onPlay = { ctx.playLive(lib, c, channels) },
                             onFuture = { p -> Toast.makeText(ctx, "« ${p.title} » commence à ${hhmm(p.start)}.", Toast.LENGTH_SHORT).show() },
+                            onPast = { p ->
+                                val url = if (c.canReplay(p, now)) vm.replayUrl(c, p) else null
+                                if (url != null) ctx.play(listOf(Playable("${c.title} · ${p.title}", url, false, null, c.logo)), 0)
+                                else Toast.makeText(ctx, "Cette émission est terminée et cette chaîne n'a pas de replay.", Toast.LENGTH_SHORT).show()
+                            },
                         )
                     }
                 }
@@ -197,7 +204,7 @@ private fun GuideInfo(sel: Pair<Entry, Program?>?, now: Long, tv: Boolean) {
         if (ch == null) {
             Text("Programme TV", color = Color.White, fontWeight = FontWeight.Bold, fontSize = if (tv) 30.sp else 22.sp)
             Text(
-                if (tv) "▲▼ chaînes  ·  ◀▶ émissions  ·  OK pour regarder  ·  ⏪ ⏩ une heure plus tôt / plus tard"
+                if (tv) "▲▼ chaînes  ·  ◀▶ émissions  ·  OK pour regarder  ·  ⏪ ⏩ une heure plus tôt / plus tard  ·  ↺ = replay"
                 else "Touche une émission en cours pour la regarder.",
                 color = Muted, fontSize = 14.sp,
             )
@@ -212,6 +219,10 @@ private fun GuideInfo(sel: Pair<Entry, Program?>?, now: Long, tv: Boolean) {
                     Spacer(Modifier.width(8.dp))
                     Text("EN DIRECT", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp,
                         modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(Accent).padding(horizontal = 5.dp, vertical = 1.dp))
+                } else if (ch.canReplay(p, now)) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("↺ REPLAY · OK pour regarder", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(Color.White).padding(horizontal = 5.dp, vertical = 1.dp))
                 }
             }
         }
@@ -236,8 +247,9 @@ private fun GuideRow(
     onSelect: (Program?) -> Unit,
     onPlay: () -> Unit,
     onFuture: (Program) -> Unit,
+    onPast: (Program) -> Unit,
 ) {
-    val epg = rememberEpg(c.id)
+    val epg = rememberEpg(c.id, full = c.archiveDays > 0)
     val rowH = if (tv) 62.dp else 54.dp
     Row(Modifier.fillMaxWidth().height(rowH).padding(vertical = 2.dp)) {
         // Chaîne
@@ -253,7 +265,10 @@ private fun GuideRow(
             AsyncImage(c.logo, null, contentScale = ContentScale.Fit, modifier = Modifier.size(width = 46.dp, height = 30.dp))
             if (tv) {
                 Spacer(Modifier.width(10.dp))
-                Text(c.title, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column {
+                    Text((if (c.num > 0) "${c.num}  " else "") + c.title, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (c.archiveDays > 0) Text("↺ Replay ${c.archiveDays} j", color = Color(0xFFB3B3B3), fontSize = 11.sp)
+                }
             }
         }
         // Émissions
@@ -280,12 +295,15 @@ private fun GuideRow(
                             .focusGlow(RoundedCornerShape(6.dp), 1.02f)
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (live) Color(0xFF3A1215) else Color(0xFF232323))
-                            .clickable { onSelect(p); if (live) onPlay() else if (p.start > now) onFuture(p) }
+                            .clickable { onSelect(p); if (live) onPlay() else if (p.start > now) onFuture(p) else onPast(p) }
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                     ) {
                         Text(p.title, color = Color.White, fontSize = 14.sp, fontWeight = if (live) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${hhmm(p.start)} – ${hhmm(p.end)}", color = Color(0xFF9A9A9A), fontSize = 12.sp, maxLines = 1)
+                        Text(
+                            (if (c.canReplay(p, now)) "↺ " else "") + "${hhmm(p.start)} – ${hhmm(p.end)}",
+                            color = if (c.canReplay(p, now)) Color(0xFFE6E6E6) else Color(0xFF9A9A9A), fontSize = 12.sp, maxLines = 1,
+                        )
                         if (live) EpgBar(p.progress(now), Modifier.fillMaxWidth().padding(top = 3.dp))
                     }
                 }

@@ -59,21 +59,31 @@ object Epg {
 
     val available: Boolean get() = account != null
 
-    fun cached(streamId: String): List<Program>? = synchronized(cache) { cache[streamId]?.second }
+    fun cached(streamId: String, full: Boolean = false): List<Program>? =
+        synchronized(cache) { cache[if (full) "full:$streamId" else streamId]?.second }
 
-    suspend fun get(streamId: String): List<Program> {
+    /**
+     * [full] = programme complet, passé compris (chaînes avec replay) ; sinon émission en cours et suivantes.
+     */
+    suspend fun get(streamId: String, full: Boolean = false): List<Program> {
         val acc = account ?: return emptyList()
         val now = System.currentTimeMillis()
+        val key = if (full) "full:$streamId" else streamId
         synchronized(cache) {
-            cache[streamId]?.let { (at, list) ->
+            cache[key]?.let { (at, list) ->
                 val stillValid = list.isEmpty() || list.last().end > now + 60 * 60_000
                 if (now - at < 20 * 60_000 && stillValid) return list
             }
         }
         val list = withContext(Dispatchers.IO) {
-            limiter.withPermit { runCatching { XtreamApi(acc).shortEpg(streamId, 14) }.getOrDefault(emptyList()) }
+            limiter.withPermit {
+                runCatching {
+                    if (full) XtreamApi(acc).fullEpg(streamId).ifEmpty { XtreamApi(acc).shortEpg(streamId, 14) }
+                    else XtreamApi(acc).shortEpg(streamId, 14)
+                }.getOrDefault(emptyList())
+            }
         }
-        synchronized(cache) { cache[streamId] = now to list }
+        synchronized(cache) { cache[key] = now to list }
         return list
     }
 
@@ -100,11 +110,15 @@ fun rememberNow(): Long {
 
 /** Programme d'une chaîne (vide si le fournisseur n'en donne pas ou pour une playlist M3U). */
 @Composable
-fun rememberEpg(streamId: String?): List<Program> {
-    var list by remember(streamId) { mutableStateOf(streamId?.let { Epg.cached(it) } ?: emptyList()) }
-    LaunchedEffect(streamId) { if (streamId != null && Epg.available) list = Epg.get(streamId) }
+fun rememberEpg(streamId: String?, full: Boolean = false): List<Program> {
+    var list by remember(streamId, full) { mutableStateOf(streamId?.let { Epg.cached(it, full) } ?: emptyList()) }
+    LaunchedEffect(streamId, full) { if (streamId != null && Epg.available) list = Epg.get(streamId, full) }
     return list
 }
+
+/** L'émission est-elle encore disponible en replay sur cette chaîne ? */
+fun Entry.canReplay(p: Program, now: Long): Boolean =
+    archiveDays > 0 && p.end <= now && p.start >= now - archiveDays * 24L * 3_600_000L
 
 /** Barre de progression fine de l'émission en cours. */
 @Composable

@@ -52,6 +52,15 @@ Le code a été écrit sans pouvoir être compilé : **commencer par le compiler
 - Titres nettoyés des étiquettes du fournisseur (`cleanTitle`).
 - Programme TV (`Epg.kt`, `Guide.kt`) : émission en cours sous chaque chaîne, encadré descriptif dans Direct (TV), bandeau du lecteur avec en ce moment / descriptif / ensuite, grille « Programme TV » dans le menu.
 
+## Version 1.3
+- Tous les champs Xtream exploités : abonnement (expiration, écrans, essai), formats autorisés (ts/m3u8 auto), fuseau du serveur,
+  date d'ajout (rangées « Nouveautés », rubans « Nouveau / Nouvel épisode »), note (« Les mieux notés »), numéros officiels de chaînes,
+  contenus adultes (masqués, code parental), radios (catégorie « Radios », logo en grand dans le lecteur), badges techniques 4K/HDR/HEVC/5.1/Dolby,
+  âge conseillé, pays, résumé/durée des épisodes, résumé des saisons.
+- Replay (`fullEpg`, `replayUrl`, `Entry.canReplay`) depuis la grille Programme TV, remontée jusqu'à 7 jours.
+- Réglages : Mon abonnement, Contrôle parental (`PinDialog`), Diagnostic du compte. Alerte d'expiration sur l'accueil (7 jours).
+- Lecteur : saisie d'un numéro de chaîne (touches chiffres), bascule sur la liste complète si besoin.
+
 ## Déjà en place
 Connexion Xtream/M3U mémorisée ; Accueil / Direct / Films / Séries / Ma liste / Recherche ; page de détail (fiche via
 `get_vod_info` / `get_series_info`) ; lecteur avec qualité max par défaut, tampon élargi, reconnexion automatique (5 essais),

@@ -154,8 +154,10 @@ enum class Section(val label: String, val icon: ImageVector) {
 
 /** Lance une chaîne en direct avec toute sa liste pour zapper. */
 fun Context.playLive(lib: Library, target: Entry, list: List<Entry>) {
+    fun toPlayable(e: Entry) = Playable(e.title, e.url!!, true, e.key, e.logo, lib.liveCatNames[e.categoryId] ?: e.categoryId, e.num, e.radio)
     val lives = list.filter { it.kind == Kind.LIVE && it.url != null }.ifEmpty { listOf(target) }
-    val queue = lives.map { Playable(it.name, it.url!!, true, it.key, it.logo, lib.liveCatNames[it.categoryId] ?: it.categoryId) }
+    val queue = lives.map { toPlayable(it) }
+    PlayQueue.allLive = (lib.live + lib.radios).filter { it.url != null && it.num > 0 }.sortedBy { it.num }.map { toPlayable(it) }
     play(queue, lives.indexOfFirst { it.key == target.key }.coerceAtLeast(0))
 }
 
@@ -329,12 +331,30 @@ private fun HomeFeed(vm: AppViewModel, lib: Library, open: (Entry, List<Entry>) 
             ?: (lib.movies + lib.series).filter { it.logo != null }.shuffled().firstOrNull()
     }
     val rails = remember(lib) { categoryRails(lib, perKind = 8) }
+    val newest = remember(lib) { recentlyAdded(lib.movies + lib.series) }
+    val topRated = remember(lib) { bestRated(lib.movies + lib.series) }
 
+    val exp = vm.accountInfo?.expires
+    val daysLeft = exp?.let { ((it - System.currentTimeMillis()) / 86_400_000L).toInt() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item { if (featured != null) Hero(vm, featured, open) else Spacer(Modifier.height(80.dp)) }
+        if (daysLeft != null && daysLeft <= 7) {
+            item {
+                Text(
+                    if (daysLeft < 0) "Ton abonnement a expiré. Renouvelle-le chez ton fournisseur."
+                    else if (daysLeft == 0) "Ton abonnement expire aujourd'hui."
+                    else "Ton abonnement expire dans $daysLeft jour${if (daysLeft > 1) "s" else ""}.",
+                    color = Color.White, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = hPad(), vertical = 6.dp)
+                        .clip(RoundedCornerShape(6.dp)).background(Accent).padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
         item { Rail("Continuer à regarder", continueWatching, open) { e -> e.url?.let { vm.progress(it) } } }
         item { Rail("Tes chaînes récentes", recentChannels, open) }
         item { Rail("Ma liste", myList, open) }
+        item { Rail("Nouveautés", newest, open) }
+        item { Rail("Les mieux notés", topRated, open) }
         items(rails, key = { it.first }) { (title, entries) -> Rail(title, entries, open) }
     }
 }
@@ -395,6 +415,7 @@ fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Text(meta, color = Color(0xFFCFCFD6), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
             }
+            details?.tech?.takeIf { it.isNotEmpty() }?.let { TechBadges(it, Modifier.padding(top = 6.dp)) }
             if (tv) details?.plot?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = Color(0xFFE0E0E6), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -444,6 +465,8 @@ private fun Catalog(
     open: (Entry, List<Entry>) -> Unit,
 ) {
     val featured = remember(entries) { entries.filter { it.logo != null }.shuffled().firstOrNull() }
+    val newest = remember(entries) { recentlyAdded(entries) }
+    val topRated = remember(entries) { bestRated(entries) }
     val rails = remember(entries, cats) {
         val byCat = entries.groupBy { it.categoryId }
         val known = cats.mapNotNull { c -> byCat[c.id]?.let { c.name to it } }
@@ -457,11 +480,21 @@ private fun Catalog(
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item { if (featured != null) Hero(vm, featured, open) else Spacer(Modifier.height(80.dp)) }
+        item { Rail("Ajoutés récemment", newest, open) }
+        item { Rail("Les mieux notés", topRated, open) }
         items(rails, key = { it.first }) { (title, list) ->
             Rail(title, list, open) { e -> e.url?.let { vm.progress(it) } }
         }
     }
 }
+
+/** Les 30 derniers ajouts (selon la date donnée par le fournisseur). */
+fun recentlyAdded(list: List<Entry>): List<Entry> =
+    list.filter { it.added > 0 }.sortedByDescending { it.added }.take(30)
+
+/** Les 30 mieux notés (7/10 et plus). */
+fun bestRated(list: List<Entry>): List<Entry> =
+    list.filter { it.rating >= 7f }.sortedByDescending { it.rating }.take(30)
 
 // ---------------------------------------------------------------- Direct
 
@@ -474,11 +507,13 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
     val cats = remember(lib) {
         val used = lib.live.mapTo(HashSet()) { it.categoryId }
         listOf(Category("__fav", "★ Favoris"), Category("__all", "Toutes les chaînes")) +
+            (if (lib.radios.isNotEmpty()) listOf(Category("__radio", "Radios")) else emptyList()) +
             lib.liveCats.filter { it.id in used }
     }
     val channels = remember(lib, cat, favs) {
         when (cat) {
-            "__fav" -> lib.live.filter { it.key in favs }
+            "__radio" -> lib.radios
+            "__fav" -> (lib.live + lib.radios).filter { it.key in favs }
             "__all" -> lib.live
             else -> lib.live.filter { it.categoryId == cat }
         }
@@ -569,14 +604,21 @@ private fun ChannelRow(number: Int, c: Entry, fav: Boolean, onClick: () -> Unit,
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("$number", color = Color(0xFF8A8A95), modifier = Modifier.width(44.dp))
+            Text("${if (c.num > 0) c.num else number}", color = Color(0xFF8A8A95), modifier = Modifier.width(52.dp), maxLines = 1)
             AsyncImage(
                 model = c.logo, contentDescription = null, contentScale = ContentScale.Fit,
                 modifier = Modifier.size(width = 64.dp, height = 40.dp),
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (c.archiveDays > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text("↺ Replay ${c.archiveDays} j", color = Color(0xFFCFCFCF), fontSize = 11.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(Color(0xFF2F2F2F)).padding(horizontal = 5.dp, vertical = 1.dp))
+                    }
+                }
                 if (cur != null) {
                     Text(
                         "${hhmm(cur.start)}  ${cur.title}", color = Color(0xFF9A9A9A), fontSize = 13.sp,

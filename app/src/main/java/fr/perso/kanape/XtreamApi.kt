@@ -7,8 +7,8 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 
-/** Extension utilisée pour les chaînes en direct. "ts" marche sur presque tous les panneaux Xtream ; "m3u8" est une alternative. */
-private const val LIVE_EXT = "ts"
+/** Catégories reconnues comme « adultes » par leur nom, quand le fournisseur ne le signale pas. */
+private val ADULT_NAME = Regex("""(?i)\b(adult|adulte|xxx|porn|18\s*\+|\+\s*18|for adults)\b""")
 
 class XtreamApi(private val acc: Account.Xtream) {
 
@@ -23,7 +23,7 @@ class XtreamApi(private val acc: Account.Xtream) {
         Http.getText("$base/player_api.php?username=$qUser&password=$qPass$params")
 
     /** Vérifie le compte avec un agent donné (essai rapide). */
-    fun checkAuth(ua: String? = null, quick: Boolean = false) {
+    fun checkAuth(ua: String? = null, quick: Boolean = false): AccountInfo {
         val text = Http.getText("$base/player_api.php?username=$qUser&password=$qPass", ua, quick = quick)
         val json = try {
             JSONObject(text.trim())
@@ -39,6 +39,20 @@ class XtreamApi(private val acc: Account.Xtream) {
                 else "Identifiant ou mot de passe refusé. Vérifie-les (attention aux espaces et aux majuscules)."
             )
         }
+        val server = json.optJSONObject("server_info") ?: JSONObject()
+        val formats = info.optJSONArray("allowed_output_formats")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+        fun ts(k: String) = info.s(k).toLongOrNull()?.takeIf { it > 0 }?.times(1000)
+        return AccountInfo(
+            status = info.s("status"),
+            expires = ts("exp_date"),
+            created = ts("created_at"),
+            maxConnections = info.s("max_connections").toIntOrNull() ?: 0,
+            activeConnections = info.s("active_cons").toIntOrNull() ?: 0,
+            trial = info.s("is_trial") == "1",
+            formats = formats,
+            timezone = server.s("timezone").ifBlank { null },
+            serverUrl = base.removePrefix("http://").removePrefix("https://"),
+        )
     }
 
     companion object {
@@ -47,7 +61,20 @@ class XtreamApi(private val acc: Account.Xtream) {
          * puis, si aucun port n'est indiqué, les ports Xtream courants. Renvoie le compte corrigé
          * (adresse avec le bon port) et retient l'agent dans [Http.userAgent].
          */
-        fun connect(acc: Account.Xtream): Account.Xtream {
+        /** Extension des flux directs : « ts » si le fournisseur l'autorise, sinon « m3u8 ». */
+        @Volatile
+        var liveExt: String = "ts"
+
+        /** Fuseau horaire du serveur (pour les adresses de replay). */
+        @Volatile
+        var serverZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+
+        private fun remember(info: AccountInfo) {
+            liveExt = if (info.formats.isEmpty() || "ts" in info.formats) "ts" else if ("m3u8" in info.formats) "m3u8" else info.formats.first()
+            info.timezone?.let { serverZone = java.util.TimeZone.getTimeZone(it) }
+        }
+
+        fun connect(acc: Account.Xtream): Pair<Account.Xtream, AccountInfo> {
             val urls = candidates(acc.server)
             val main = acc.copy(server = urls.first())
             var firstError: Exception? = null
@@ -56,9 +83,10 @@ class XtreamApi(private val acc: Account.Xtream) {
             //    Les erreurs 5xx sont souvent passagères (serveur surchargé) : on réessaie un peu plus tard.
             for (attempt in 0 until 3) {
                 try {
-                    XtreamApi(main).checkAuth(Http.USER_AGENTS[0], quick = false)
+                    val info = XtreamApi(main).checkAuth(Http.USER_AGENTS[0], quick = false)
                     Http.userAgent = Http.USER_AGENTS[0]
-                    return main
+                    remember(info)
+                    return main to info
                 } catch (e: AuthRefused) {
                     throw e
                 } catch (e: HttpError) {
@@ -76,9 +104,10 @@ class XtreamApi(private val acc: Account.Xtream) {
             // 2) Même adresse, autres façons de se présenter (si le serveur refuse l'agent).
             for (ua in Http.USER_AGENTS.drop(1)) {
                 try {
-                    XtreamApi(main).checkAuth(ua, quick = false)
+                    val info = XtreamApi(main).checkAuth(ua, quick = false)
                     Http.userAgent = ua
-                    return main
+                    remember(info)
+                    return main to info
                 } catch (e: AuthRefused) {
                     throw e
                 } catch (e: Exception) {
@@ -92,9 +121,10 @@ class XtreamApi(private val acc: Account.Xtream) {
                 for (server in urls.drop(1)) {
                     try {
                         val alt = acc.copy(server = server)
-                        XtreamApi(alt).checkAuth(Http.USER_AGENTS[0], quick = true)
+                        val info = XtreamApi(alt).checkAuth(Http.USER_AGENTS[0], quick = true)
                         Http.userAgent = Http.USER_AGENTS[0]
-                        return alt
+                        remember(info)
+                        return alt to info
                     } catch (e: AuthRefused) {
                         throw e
                     } catch (_: Exception) {
@@ -117,22 +147,42 @@ class XtreamApi(private val acc: Account.Xtream) {
         }
     }
 
-    private fun categories(action: String): List<Category> =
-        array(call("&action=$action")).objects().map {
-            Category(it.s("category_id"), it.s("category_name").ifBlank { "Sans nom" })
-        }
+    /** Catégories + identifiants des catégories adultes (signalées ou reconnues par leur nom). */
+    private fun categories(action: String): Pair<List<Category>, Set<String>> {
+        val objs = array(call("&action=$action")).objects()
+        val cats = objs.map { Category(it.s("category_id"), it.s("category_name").ifBlank { "Sans nom" }) }
+        val adult = objs.filter { it.s("is_adult") == "1" || ADULT_NAME.containsMatchIn(it.s("category_name")) }
+            .map { it.s("category_id") }.toSet()
+        return cats to adult
+    }
+
+    private fun JSONObject.addedMs(vararg keys: String): Long =
+        keys.firstNotNullOfOrNull { s(it).toLongOrNull()?.takeIf { v -> v > 0 } }?.times(1000) ?: 0L
+
+    private fun JSONObject.rating10(): Float =
+        s("rating").replace(',', '.').toFloatOrNull()?.takeIf { it > 0 }
+            ?: s("rating_5based").replace(',', '.').toFloatOrNull()?.times(2) ?: 0f
 
     suspend fun loadLibrary(): Library = coroutineScope {
-        val liveCats = async { runCatching { categories("get_live_categories") }.getOrDefault(emptyList()) }
-        val vodCats = async { runCatching { categories("get_vod_categories") }.getOrDefault(emptyList()) }
-        val seriesCats = async { runCatching { categories("get_series_categories") }.getOrDefault(emptyList()) }
+        val empty = emptyList<Category>() to emptySet<String>()
+        val liveCats = async { runCatching { categories("get_live_categories") }.getOrDefault(empty) }
+        val vodCats = async { runCatching { categories("get_vod_categories") }.getOrDefault(empty) }
+        val seriesCats = async { runCatching { categories("get_series_categories") }.getOrDefault(empty) }
+        val ext = liveExt
 
         val live = async {
             runCatching {
                 array(call("&action=get_live_streams")).objects().map {
                     val id = it.s("stream_id")
-                    Entry(id, it.s("name"), it.s("stream_icon").ifBlank { null }, it.s("category_id"),
-                        Kind.LIVE, "$base/live/${acc.user}/${acc.pass}/$id.$LIVE_EXT")
+                    Entry(
+                        id, it.s("name"), it.s("stream_icon").ifBlank { null }, it.s("category_id"),
+                        Kind.LIVE, "$base/live/${acc.user}/${acc.pass}/$id.$ext",
+                        added = it.addedMs("added"),
+                        num = it.s("num").toIntOrNull() ?: 0,
+                        archiveDays = if (it.s("tv_archive") == "1") (it.s("tv_archive_duration").toIntOrNull() ?: 1).coerceAtLeast(1) else 0,
+                        adult = it.s("is_adult") == "1",
+                        radio = it.s("stream_type").contains("radio", ignoreCase = true),
+                    )
                 }
             }.getOrDefault(emptyList())
         }
@@ -140,38 +190,69 @@ class XtreamApi(private val acc: Account.Xtream) {
             runCatching {
                 array(call("&action=get_vod_streams")).objects().map {
                     val id = it.s("stream_id")
-                    val ext = it.s("container_extension").ifBlank { "mp4" }
-                    Entry(id, it.s("name"), it.s("stream_icon").ifBlank { null }, it.s("category_id"),
-                        Kind.MOVIE, "$base/movie/${acc.user}/${acc.pass}/$id.$ext")
+                    val fileExt = it.s("container_extension").ifBlank { "mp4" }
+                    Entry(
+                        id, it.s("name"), it.s("stream_icon").ifBlank { null }, it.s("category_id"),
+                        Kind.MOVIE, "$base/movie/${acc.user}/${acc.pass}/$id.$fileExt",
+                        added = it.addedMs("added"),
+                        rating = it.rating10(),
+                        adult = it.s("is_adult") == "1",
+                    )
                 }
             }.getOrDefault(emptyList())
         }
         val series = async {
             runCatching {
                 array(call("&action=get_series")).objects().map {
-                    Entry(it.s("series_id"), it.s("name"), it.s("cover").ifBlank { null }, it.s("category_id"),
-                        Kind.SERIES, null)
+                    Entry(
+                        it.s("series_id"), it.s("name"), it.s("cover").ifBlank { null }, it.s("category_id"),
+                        Kind.SERIES, null,
+                        added = it.addedMs("last_modified", "added"),
+                        rating = it.rating10(),
+                        adult = it.s("is_adult") == "1",
+                    )
                 }
             }.getOrDefault(emptyList())
         }
 
+        val (lc, la) = liveCats.await()
+        val (vc, va) = vodCats.await()
+        val (sc, sa) = seriesCats.await()
+        val allLive = live.await().distinctBy { it.key }.map { if (it.categoryId in la) it.copy(adult = true) else it }
         val lib = Library(
-            live.await().distinctBy { it.key },
-            movies.await().distinctBy { it.key },
-            series.await().distinctBy { it.key },
-            liveCats.await(), vodCats.await(), seriesCats.await(),
+            live = allLive.filter { !it.radio },
+            movies = movies.await().distinctBy { it.key }.map { if (it.categoryId in va) it.copy(adult = true) else it },
+            series = series.await().distinctBy { it.key }.map { if (it.categoryId in sa) it.copy(adult = true) else it },
+            liveCats = lc, movieCats = vc, seriesCats = sc,
+            radios = allLive.filter { it.radio },
         )
-        if (lib.live.isEmpty() && lib.movies.isEmpty() && lib.series.isEmpty()) {
+        if (lib.live.isEmpty() && lib.movies.isEmpty() && lib.series.isEmpty() && lib.radios.isEmpty()) {
             throw IOException("Aucun contenu reçu du serveur")
         }
         lib
     }
 
+    /** Programme complet (passé compris) d'une chaîne avec replay. */
+    fun fullEpg(streamId: String): List<Program> =
+        parseEpg(JSONObject(call("&action=get_simple_data_table&stream_id=$streamId")))
+
+    /**
+     * Adresse de replay d'une émission passée (format Xtream « timeshift »).
+     * L'heure de début est exprimée dans le fuseau du serveur.
+     */
+    fun replayUrl(streamId: String, p: Program): String {
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm", java.util.Locale.US).apply { timeZone = serverZone }
+        val minutes = ((p.end - p.start + 59_999) / 60_000).coerceAtLeast(1)
+        return "$base/timeshift/${acc.user}/${acc.pass}/$minutes/${fmt.format(java.util.Date(p.start))}/$streamId.ts"
+    }
+
     /** Programme TV d'une chaîne : émission en cours et suivantes. */
-    fun shortEpg(streamId: String, limit: Int): List<Program> {
-        val o = JSONObject(call("&action=get_short_epg&stream_id=$streamId&limit=$limit"))
+    fun shortEpg(streamId: String, limit: Int): List<Program> =
+        parseEpg(JSONObject(call("&action=get_short_epg&stream_id=$streamId&limit=$limit")))
+
+    private fun parseEpg(o: JSONObject): List<Program> {
         val arr = o.optJSONArray("epg_listings") ?: return emptyList()
-        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).apply { timeZone = serverZone }
         fun time(ts: String, txt: String): Long? =
             ts.toLongOrNull()?.times(1000) ?: runCatching { fmt.parse(txt)?.time }.getOrNull()
         return arr.objects().mapNotNull { e ->
@@ -187,8 +268,8 @@ class XtreamApi(private val acc: Account.Xtream) {
         return (json.optJSONObject("info") ?: JSONObject()).toDetails()
     }
 
-    /** Fiche + épisodes d'une série, en un seul appel. */
-    fun seriesInfo(seriesId: String): Pair<Details, List<Episode>> {
+    /** Fiche + saisons + épisodes d'une série, en un seul appel. */
+    fun seriesInfo(seriesId: String): SeriesInfo {
         val json = JSONObject(call("&action=get_series_info&series_id=$seriesId"))
         val details = (json.optJSONObject("info") ?: JSONObject()).toDetails()
         val out = mutableListOf<Episode>()
@@ -197,13 +278,18 @@ class XtreamApi(private val acc: Account.Xtream) {
             arr.objects().forEach { e ->
                 val id = e.s("id")
                 val ext = e.s("container_extension").ifBlank { "mp4" }
+                val info = e.optJSONObject("info") ?: JSONObject()
                 out += Episode(
                     id = id,
                     title = e.s("title").ifBlank { "Épisode" },
                     season = e.s("season").toIntOrNull() ?: seasonKey?.toIntOrNull() ?: 1,
                     number = e.s("episode_num").toIntOrNull() ?: 0,
                     url = "$base/series/${acc.user}/${acc.pass}/$id.$ext",
-                    image = e.optJSONObject("info")?.s("movie_image")?.ifBlank { null },
+                    image = info.s("movie_image").ifBlank { null },
+                    plot = info.s("plot").ifBlank { info.s("overview") }.ifBlank { null },
+                    duration = info.s("duration").ifBlank { null },
+                    rating = info.s("rating").takeIf { it.isNotBlank() && it != "0" },
+                    airDate = info.s("releasedate").ifBlank { info.s("air_date") }.ifBlank { null },
                 )
             }
         }
@@ -212,7 +298,14 @@ class XtreamApi(private val acc: Account.Xtream) {
             is JSONObject -> eps.keys().forEach { k -> eps.optJSONArray(k)?.let { add(k, it) } }
             is JSONArray -> for (i in 0 until eps.length()) eps.optJSONArray(i)?.let { add(null, it) }
         }
-        return details to out.sortedWith(compareBy({ it.season }, { it.number }))
+        val seasons = json.optJSONArray("seasons")?.objects().orEmpty().mapNotNull { o ->
+            val n = o.s("season_number").toIntOrNull() ?: return@mapNotNull null
+            SeasonInfo(
+                n, o.s("name").ifBlank { null }, o.s("overview").ifBlank { null },
+                o.s("cover_big").ifBlank { o.s("cover") }.ifBlank { null },
+            )
+        }
+        return SeriesInfo(details, out.sortedWith(compareBy({ it.season }, { it.number })), seasons)
     }
 }
 
@@ -232,7 +325,45 @@ private fun JSONObject.toDetails(): Details {
         trailer = s("youtube_trailer").ifBlank { s("trailer") }.ifBlank { null },
         cast = s("cast").ifBlank { s("actors") }.split(',', ';').map { it.trim() }.filter { it.isNotBlank() }.take(15),
         director = s("director").ifBlank { null },
+        tech = techBadges(),
+        age = s("age").ifBlank { s("mpaa_rating") }.ifBlank { null },
+        country = s("country").ifBlank { null },
     )
+}
+
+/** Badges techniques lus dans « video » / « audio » de la fiche (format ffprobe envoyé par beaucoup de serveurs). */
+private fun JSONObject.techBadges(): List<String> {
+    val out = mutableListOf<String>()
+    val v = optJSONObject("video")
+    val a = optJSONObject("audio")
+    if (v != null) {
+        val h = v.s("height").toIntOrNull() ?: 0
+        val w = v.s("width").toIntOrNull() ?: 0
+        when {
+            h >= 2000 || w >= 3800 -> out += "4K"
+            h >= 1000 || w >= 1900 -> out += "Full HD"
+            h >= 700 || w >= 1270 -> out += "HD"
+            h > 0 -> out += "SD"
+        }
+        val transfer = (v.s("color_transfer") + " " + v.s("color_primaries")).lowercase()
+        if ("2084" in transfer || "hlg" in transfer || "arib" in transfer) out += "HDR"
+        when (v.s("codec_name").lowercase()) {
+            "hevc", "h265" -> out += "HEVC"
+            "av1" -> out += "AV1"
+        }
+    }
+    if (a != null) {
+        when (a.s("channels").toIntOrNull() ?: 0) {
+            in 8..32 -> out += "7.1"
+            6, 7 -> out += "5.1"
+        }
+        when (a.s("codec_name").lowercase()) {
+            "eac3", "ac3" -> out += "Dolby Digital"
+            "truehd" -> out += "Dolby TrueHD"
+            "dts" -> out += "DTS"
+        }
+    }
+    return out.distinct()
 }
 
 /** Les serveurs Xtream envoient titres et descriptifs en base64 (parfois en clair). */

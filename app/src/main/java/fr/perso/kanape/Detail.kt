@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,12 +84,15 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
     var episodes by remember(e.key) { mutableStateOf<List<Episode>?>(null) }
     var error by remember(e.key) { mutableStateOf<String?>(null) }
     var season by remember(e.key) { mutableStateOf<Int?>(null) }
+    var seasonInfos by remember(e.key) { mutableStateOf<List<SeasonInfo>>(emptyList()) }
 
     LaunchedEffect(e.key) {
         try {
             if (isSeries) {
-                val (d, eps) = vm.seriesInfo(e)
-                details = d
+                val info = vm.seriesInfo(e)
+                val eps = info?.episodes.orEmpty()
+                details = info?.details
+                seasonInfos = info?.seasons.orEmpty()
                 episodes = eps
                 season = eps.minOfOrNull { it.season }
             } else {
@@ -135,9 +139,12 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                     )
                     val meta = listOfNotNull(
                         details?.year, details?.duration, details?.genre, details?.rating?.let { "★ $it" },
+                        details?.age?.let { if (it.firstOrNull()?.isDigit() == true) "-$it ans".replace("--", "-") else it },
+                        details?.country,
                         if (isSeries) eps?.map { it.season }?.distinct()?.size?.let { if (it > 1) "$it saisons" else "1 saison" } else null,
                     ).joinToString("  ·  ")
                     if (meta.isNotBlank()) Text(meta, color = Color(0xFFCFCFD6), maxLines = 1)
+                    details?.tech?.takeIf { it.isNotEmpty() }?.let { TechBadges(it, Modifier.padding(top = 8.dp)) }
                 }
             }
         }
@@ -265,6 +272,12 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                             }
                         }
                     }
+                    seasonInfos.firstOrNull { it.number == season }?.overview?.let { ov ->
+                        item {
+                            Text(ov, color = Color(0xFFB3B3B3), style = MaterialTheme.typography.bodyMedium, maxLines = 3,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = hPad()).padding(bottom = 8.dp))
+                        }
+                    }
                     val list = eps.filter { it.season == season }
                     itemsIndexed(list, key = { _, ep -> ep.id }) { i, ep ->
                         EpisodeRow(ep, e.logo, vm.progress(ep.url)) { playEpisodes(list, i) }
@@ -359,9 +372,34 @@ private fun EpisodeRow(ep: Episode, fallback: String?, progress: Float?, onClick
             }
         }
         Spacer(Modifier.width(14.dp))
-        Text(
-            if (ep.number > 0) "${ep.number}. ${ep.title}" else ep.title,
-            maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
-        )
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (ep.number > 0) "${ep.number}. ${cleanTitle(ep.title)}" else cleanTitle(ep.title),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f, fill = false),
+                )
+                ep.duration?.let {
+                    Spacer(Modifier.width(10.dp))
+                    Text(it.removePrefix("00:"), color = Color(0xFF9A9A9A), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            ep.plot?.let {
+                Text(it, color = Color(0xFFB3B3B3), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+    }
+}
+
+/** Badges techniques façon Netflix : 4K, HDR, 5.1… */
+@Composable
+fun TechBadges(tags: List<String>, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        tags.forEach { t ->
+            Text(
+                t, color = Color(0xFFE6E6E6), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(3.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
     }
 }
