@@ -130,6 +130,9 @@ private fun JSONObject.toDetails(): Details {
         rating = s("rating").takeIf { it.isNotBlank() && it != "0" },
         genre = s("genre").ifBlank { null },
         duration = s("duration").ifBlank { null },
+        trailer = s("youtube_trailer").ifBlank { s("trailer") }.ifBlank { null },
+        cast = s("cast").ifBlank { s("actors") }.split(',', ';').map { it.trim() }.filter { it.isNotBlank() }.take(15),
+        director = s("director").ifBlank { null },
     )
 }
 

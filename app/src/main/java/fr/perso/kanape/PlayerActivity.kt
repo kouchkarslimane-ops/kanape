@@ -19,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -74,7 +75,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
@@ -101,7 +106,6 @@ import kotlinx.coroutines.delay
  *  ◀ / ▶ (commandes masquées) ou ⏪ / ⏩ : reculer / avancer de 10 s
  *  OK : commandes,  ≡ : format d'image,  Retour : masque les commandes puis quitte
  */
-private const val UP_IS_NEXT_CHANNEL = true
 
 class PlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
@@ -135,18 +139,25 @@ class PlayerActivity : ComponentActivity() {
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
-        // Toujours la meilleure qualité disponible (évite les chaînes HD affichées en SD).
+        storage = Storage(this)
+        val settings = storage!!.settings()
+        // Qualité : la meilleure disponible sans dépasser le réglage (4K, 1080p…) ; langues préférées.
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setForceHighestSupportedBitrate(true)
+            .setMaxVideoSize(Int.MAX_VALUE, settings.quality.maxHeight)
+            .setPreferredAudioLanguage(settings.audio)
+            .apply {
+                if (settings.subtitles == "off") setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                else setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(settings.subtitles)
+            }
             .build()
         player = exo
-        storage = Storage(this)
         val tv = isTvDevice(this)
 
         setContent {
             KanapeTheme {
                 CompositionLocalProvider(LocalIsTv provides tv) {
-                    PlayerScreen(this, exo, items, PlayQueue.index, onClose = { finish() })
+                    PlayerScreen(this, exo, items, PlayQueue.index, settings, onClose = { finish() })
                 }
             }
         }
@@ -191,12 +202,16 @@ private fun PlayerScreen(
     player: ExoPlayer,
     items: List<Playable>,
     startIndex: Int,
+    settings: AppSettings,
     onClose: () -> Unit,
 ) {
     val tv = LocalIsTv.current
     var index by rememberSaveable { mutableIntStateOf(startIndex) }
     var lastIndex by rememberSaveable { mutableIntStateOf(startIndex) }   // pour ◀ « chaîne précédente »
-    var mode by rememberSaveable { mutableIntStateOf(0) }
+    var mode by rememberSaveable { mutableIntStateOf(settings.format.coerceIn(0, 2)) }
+    var panelOpen by remember { mutableStateOf(false) }    // Audio, sous-titres, qualité, image
+    var tracks by remember { mutableStateOf(player.currentTracks) }
+    var videoHeight by remember { mutableIntStateOf(0) }
     var banner by remember { mutableStateOf(true) }        // bandeau d'infos (direct)
     var listOpen by remember { mutableStateOf(false) }     // mini-guide des chaînes
     var controlsVisible by remember { mutableStateOf(false) }
@@ -286,13 +301,16 @@ private fun PlayerScreen(
                 }
             }
 
+            override fun onTracksChanged(t: Tracks) { tracks = t }
+            override fun onVideoSizeChanged(v: VideoSize) { videoHeight = v.height }
+
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) retries = 0
                 if (state != Player.STATE_ENDED) return
                 val current = items[index]
                 when {
                     current.live && retries < MAX_RETRIES -> { retries++; reconnecting = true }
-                    !current.live && index < items.lastIndex -> zapTo(index + 1)   // épisode suivant
+                    !current.live && settings.autoNext && index < items.lastIndex -> zapTo(index + 1)   // épisode suivant
                 }
             }
         }
@@ -309,6 +327,14 @@ private fun PlayerScreen(
 
             if (error != null) return@handler false   // laisse le bouton « Réessayer » recevoir OK
 
+            if (panelOpen) {
+                if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE || code == KeyEvent.KEYCODE_MENU) {
+                    if (down) panelOpen = false
+                    return@handler true
+                }
+                return@handler false   // le panneau gère les flèches et OK
+            }
+
             if (listOpen) {
                 if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
                     if (down) listOpen = false
@@ -318,12 +344,12 @@ private fun PlayerScreen(
             }
 
             if (code == KeyEvent.KEYCODE_MENU) {
-                if (down) cycleFormat()
+                if (down) { panelOpen = true; listOpen = false; banner = false; playerView?.hideController() }
                 return@handler true
             }
 
             if (live) {
-                val next = if (UP_IS_NEXT_CHANNEL) 1 else -1
+                val next = if (settings.upIsNext) 1 else -1
                 when (code) {
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP,
                     KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
@@ -375,7 +401,7 @@ private fun PlayerScreen(
         onDispose { activity.keyHandler = null }
     }
 
-    BackHandler(enabled = listOpen) { listOpen = false }
+    BackHandler(enabled = listOpen || panelOpen) { listOpen = false; panelOpen = false }
 
     // ---------------------------------------------------------------- Affichage
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -428,7 +454,7 @@ private fun PlayerScreen(
             enter = fadeIn(), exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            ChannelBanner(item, index + 1, tv)
+            ChannelBanner(item, index + 1, tv, videoHeight)
         }
 
         // ---- Barre du haut (téléphone en direct, ou commandes visibles en VOD)
@@ -458,7 +484,9 @@ private fun PlayerScreen(
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Épisode suivant", tint = Color.White)
                     }
                 }
-                TextButton(onClick = { cycleFormat() }) { Text(resizeModes[mode].first, color = Color.White) }
+                TextButton(onClick = { panelOpen = true; banner = false; playerView?.hideController() }) {
+                    Text("Audio · Qualité", color = Color.White)
+                }
             }
         }
 
@@ -471,6 +499,11 @@ private fun PlayerScreen(
             ChannelList(items, index, tv,
                 onPick = { i -> zapTo(i); listOpen = false },
                 onDismiss = { listOpen = false })
+        }
+
+        // ---- Audio, sous-titres, qualité, format (touche ≡)
+        if (panelOpen) {
+            TrackPanel(player, tracks, mode, tv, onMode = { mode = it }, onClose = { panelOpen = false })
         }
 
         // ---- Petits messages (format, reprise, ±10 s)
@@ -527,7 +560,7 @@ private fun PlayerScreen(
 }
 
 @Composable
-private fun ChannelBanner(item: Playable, number: Int, tv: Boolean) {
+private fun ChannelBanner(item: Playable, number: Int, tv: Boolean, videoHeight: Int) {
     Column(
         Modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0000000))))
@@ -556,12 +589,22 @@ private fun ChannelBanner(item: Playable, number: Int, tv: Boolean) {
                     overflow = TextOverflow.Ellipsis,
                     style = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
                 )
-                item.group?.let { Text(it, color = Color(0xB3FFFFFF), maxLines = 1) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (videoHeight > 0) {
+                        Text(
+                            qualityShort(videoHeight), color = Color.White, fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.background(Color(0x33FFFFFF), RoundedCornerShape(3.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    item.group?.let { Text(it, color = Color(0xB3FFFFFF), maxLines = 1) }
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            if (tv) "▲ ▼ zapper   ·   OK liste des chaînes   ·   ◀ chaîne précédente   ·   ≡ format"
+            if (tv) "▲ ▼ zapper   ·   OK liste des chaînes   ·   ◀ chaîne précédente   ·   ≡ audio, sous-titres et qualité"
             else "Glisse ↑ ↓ pour zapper  ·  touche l'écran pour masquer",
             color = Color(0x99FFFFFF), style = MaterialTheme.typography.bodySmall,
         )
@@ -638,4 +681,122 @@ private fun friendlyError(e: PlaybackException): String = when (e.errorCode) {
     in 3000..3999 -> "Format de flux non pris en charge par le lecteur."
     in 4000..4999 -> "Ton appareil n'arrive pas à décoder cette vidéo (codec)."
     else -> "Lecture impossible (${e.errorCodeName})"
+}
+
+// ---------------------------------------------------------------- Audio, sous-titres, qualité
+
+fun qualityShort(h: Int): String = when {
+    h >= 2000 -> "4K"
+    h >= 1400 -> "1440p"
+    h >= 1000 -> "1080p"
+    h >= 700 -> "720p"
+    else -> "${h}p"
+}
+
+private fun qualityLong(h: Int): String = when {
+    h >= 2000 -> "4K · 2160p"
+    h >= 1400 -> "QHD · 1440p"
+    h >= 1000 -> "Full HD · 1080p"
+    h >= 700 -> "HD · 720p"
+    else -> "SD · ${h}p"
+}
+
+private data class TrackOption(val label: String, val selected: Boolean, val onPick: () -> Unit)
+
+@Composable
+private fun TrackPanel(
+    player: ExoPlayer,
+    tracks: Tracks,
+    mode: Int,
+    tv: Boolean,
+    onMode: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
+    fun update(block: androidx.media3.common.TrackSelectionParameters.Builder.() -> Unit) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply(block).build()
+    }
+    fun options(type: Int) = tracks.groups.filter { it.type == type }
+        .flatMap { g -> (0 until g.length).filter { g.isTrackSupported(it) }.map { g to it } }
+
+    val audio = options(C.TRACK_TYPE_AUDIO).map { (g, i) ->
+        val f = g.getTrackFormat(i)
+        val extra = listOfNotNull(f.label, if (f.channelCount >= 6) "5.1" else null).joinToString(" · ")
+        TrackOption(languageName(f.language) + if (extra.isNotBlank()) " · $extra" else "", g.isTrackSelected(i)) {
+            update { setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)) }
+        }
+    }
+    val textTracks = options(C.TRACK_TYPE_TEXT)
+    val subtitles = listOf(
+        TrackOption("Désactivés", textTracks.none { (g, i) -> g.isTrackSelected(i) }) {
+            update { setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true) }
+        }
+    ) + textTracks.map { (g, i) ->
+        val f = g.getTrackFormat(i)
+        TrackOption(languageName(f.language) + (f.label?.let { " · $it" } ?: ""), g.isTrackSelected(i)) {
+            update { setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)) }
+        }
+    }
+    val videoTracks = options(C.TRACK_TYPE_VIDEO).sortedByDescending { (g, i) -> g.getTrackFormat(i).height }
+    val autoVideo = player.trackSelectionParameters.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
+    val quality = listOf(
+        TrackOption("Automatique (la meilleure)", autoVideo) {
+            update { clearOverridesOfType(C.TRACK_TYPE_VIDEO) }
+        }
+    ) + videoTracks.distinctBy { (g, i) -> g.getTrackFormat(i).height }.map { (g, i) ->
+        val f = g.getTrackFormat(i)
+        val mbps = if (f.bitrate > 0) " · %.1f Mb/s".format(f.bitrate / 1_000_000f) else ""
+        TrackOption(qualityLong(f.height) + mbps, !autoVideo && g.isTrackSelected(i)) {
+            update { setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i)) }
+        }
+    }
+    val image = resizeModes.mapIndexed { i, (label, _) -> TrackOption(label, i == mode) { onMode(i) } }
+
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(120); runCatching { focus.requestFocus() } }
+
+    Box(
+        Modifier.fillMaxSize().background(Color(0xE6000000))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClose() },
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = if (tv) 64.dp else 20.dp, vertical = if (tv) 40.dp else 16.dp)) {
+            Text("Audio, sous-titres et qualité", color = Color.White, fontWeight = FontWeight.Bold,
+                style = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(if (tv) 24.dp else 12.dp))
+            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(if (tv) 40.dp else 14.dp)) {
+                TrackColumn("Audio", audio.ifEmpty { listOf(TrackOption("Piste unique", true) {}) }, Modifier.weight(1f), focus)
+                TrackColumn("Sous-titres", subtitles, Modifier.weight(1f), null)
+                TrackColumn(
+                    "Qualité", quality, Modifier.weight(1f), null,
+                    note = if (videoTracks.size <= 1) "Ce flux n'existe qu'en une seule qualité." else null,
+                )
+                TrackColumn("Image", image, Modifier.weight(0.8f), null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackColumn(title: String, opts: List<TrackOption>, modifier: Modifier, focus: FocusRequester?, note: String? = null) {
+    Column(modifier) {
+        Text(title, color = Color(0xFFB3B3B3), fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        LazyColumn {
+            itemsIndexed(opts) { i, o ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        .then(if (focus != null && (o.selected || (i == 0 && opts.none { it.selected }))) Modifier.focusRequester(focus) else Modifier)
+                        .focusGlow(RoundedCornerShape(6.dp), 1.03f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { o.onPick() }
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(26.dp)) { if (o.selected) Text("✓", color = Color.White, fontWeight = FontWeight.Bold) }
+                    Text(o.label, color = if (o.selected) Color.White else Color(0xFF9A9A9A),
+                        fontWeight = if (o.selected) FontWeight.Bold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (note != null) Text(note, color = Color(0xFF6F6F6F), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
+    }
 }

@@ -1,5 +1,18 @@
 package fr.perso.kanape
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,7 +71,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
 @Composable
-fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit) {
+fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry) -> Unit) {
     val ctx = LocalContext.current
     val tv = LocalIsTv.current
     val isSeries = e.kind == Kind.SERIES && e.url == null
@@ -165,6 +178,12 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit) {
                         Spacer(Modifier.width(6.dp))
                         Text("Ma liste")
                     }
+                    FilledTonalButton(
+                        onClick = { ctx.openTrailer(details?.trailer, e.name) },
+                        modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.06f),
+                    ) {
+                        Text("▶  Bande-annonce")
+                    }
                 }
                 if (movieProgress != null) {
                     Spacer(Modifier.height(10.dp))
@@ -177,9 +196,33 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit) {
                     Spacer(Modifier.height(14.dp))
                     Text(it, color = Color(0xFFDADAE0), style = MaterialTheme.typography.bodyMedium)
                 }
+                val d = details
+                if (d != null && (d.cast.isNotEmpty() || d.director != null || d.genre != null)) {
+                    Spacer(Modifier.height(12.dp))
+                    if (d.cast.isNotEmpty()) InfoLine("Avec", d.cast.take(6).joinToString(", "))
+                    d.director?.let { InfoLine("Réalisation", it) }
+                    d.genre?.let { InfoLine("Genres", it) }
+                }
                 error?.let {
                     Spacer(Modifier.height(14.dp))
                     Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
+        val cast = details?.cast.orEmpty()
+        if (cast.isNotEmpty()) {
+            item {
+                Text(
+                    "Distribution", color = Color.White, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = hPad(), top = 22.dp),
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = hPad(), vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (tv) 22.dp else 14.dp),
+                ) {
+                    items(cast) { name -> ActorCard(name, if (tv) 96.dp else 72.dp) }
                 }
             }
         }
@@ -217,7 +260,70 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit) {
                 }
             }
         }
+
+        // Titres du même style (Netflix : « Titres similaires »)
+        item {
+            val similar = remember(e.key, details) { vm.similar(e) }
+            Spacer(Modifier.height(12.dp))
+            Rail("Titres similaires", similar, { other, _ -> onOpen(other) }) { o -> o.url?.let { vm.progress(it) } }
+        }
     }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Text(
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = Color(0xFF777777))) { append("$label : ") }
+            append(value)
+        },
+        color = Color(0xFFDADADA), style = MaterialTheme.typography.bodyMedium,
+        maxLines = 2, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(vertical = 2.dp),
+    )
+}
+
+/** Vignette d'acteur : initiales sur un fond dont la teinte dépend du nom. */
+@Composable
+private fun ActorCard(name: String, size: Dp) {
+    val hue = (name.hashCode() and 0x7fffffff) % 360
+    val initials = name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }
+    Column(Modifier.width(size + 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(size).clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color.hsl(hue.toFloat(), 0.35f, 0.32f), Color.hsl(((hue + 40) % 360).toFloat(), 0.35f, 0.16f)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(initials, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            name, color = Color(0xFFCFCFCF), style = MaterialTheme.typography.bodySmall,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** Ouvre la bande-annonce dans YouTube ; sans lien connu, lance une recherche « titre bande annonce ». */
+fun Context.openTrailer(trailer: String?, title: String) {
+    val idRe = Regex("""(?:v=|youtu\.be/|embed/|shorts/)([A-Za-z0-9_-]{11})""")
+    val raw = trailer?.trim().orEmpty()
+    val id = idRe.find(raw)?.groupValues?.get(1) ?: raw.takeIf { Regex("^[A-Za-z0-9_-]{11}$").matches(it) }
+    val query = Uri.encode("$title bande annonce")
+    val intents = if (id != null) listOf(
+        Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$id")),
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id")),
+    ) else listOf(
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$query")),
+    )
+    for (i in intents) {
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+    Toast.makeText(this, "Installe l'app YouTube pour voir la bande-annonce.", Toast.LENGTH_LONG).show()
 }
 
 @Composable

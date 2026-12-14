@@ -17,6 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +47,8 @@ fun LoginScreen(vm: AppViewModel) {
     var user by rememberSaveable { mutableStateOf("") }
     var pass by rememberSaveable { mutableStateOf("") }
     var url by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    val first = vm.profiles.isEmpty()
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -52,8 +58,18 @@ fun LoginScreen(vm: AppViewModel) {
     ) {
         Column(Modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Spacer(Modifier.height(if (tv) 8.dp else 32.dp))
-            Text("Kanapé", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, color = Accent)
-            Text("Installe-toi, on s'occupe du reste.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Lockup(52.dp)
+            Text(
+                if (first) "Installe-toi, on s'occupe du reste." else "Ajouter un compte",
+                color = if (first) MaterialTheme.colorScheme.onSurfaceVariant else Color.White,
+                style = if (first) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall,
+                fontWeight = if (first) FontWeight.Normal else FontWeight.Bold,
+            )
+            OutlinedTextField(
+                value = name, onValueChange = { name = it },
+                label = { Text("Nom du compte (ex : Maison, Sport, Papa)") },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("Xtream Codes") })
@@ -86,16 +102,25 @@ fun LoginScreen(vm: AppViewModel) {
             vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 onClick = {
-                    vm.login(
+                    vm.addAccount(
+                        name.trim(),
                         if (mode == 0) Account.Xtream(server.trim(), user.trim(), pass)
-                        else Account.M3u(url.trim())
+                        else Account.M3u(url.trim()),
                     )
                 },
                 enabled = !vm.loading,
-                modifier = Modifier.fillMaxWidth().height(52.dp).focusGlow(scale = 1.03f),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp).focusGlow(RoundedCornerShape(6.dp), 1.03f),
             ) {
-                if (vm.loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-                else Text("Se connecter")
+                if (vm.loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Color.White)
+                else Text(if (first) "Se connecter" else "Ajouter ce compte", fontWeight = FontWeight.Bold)
+            }
+            if (!first) {
+                TextButton(
+                    onClick = { vm.cancelAddAccount() },
+                    modifier = Modifier.fillMaxWidth().focusGlow(RoundedCornerShape(6.dp), 1.03f),
+                ) { Text("Annuler", color = Color.White) }
             }
             Text(
                 if (tv) "Avec la télécommande : sélectionne un champ puis appuie sur OK pour ouvrir le clavier."

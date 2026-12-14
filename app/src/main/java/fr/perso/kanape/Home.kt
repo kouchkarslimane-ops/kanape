@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -50,6 +51,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -57,6 +59,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,12 +91,13 @@ import kotlinx.coroutines.delay
 @Composable
 fun App(vm: AppViewModel = viewModel()) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
-    // Logo animé à l'ouverture ; la liste se charge pendant ce temps, en dessous.
-    var showSplash by rememberSaveable { mutableStateOf(true) }
-    Box(Modifier.fillMaxSize()) {
+    // Logo animé à l'ouverture (désactivable dans les réglages) ; la liste se charge en dessous.
+    var showSplash by rememberSaveable { mutableStateOf(vm.settings.splash) }
+    Box(Modifier.fillMaxSize().background(Night)) {
         val lib = vm.library
         when {
-            vm.account == null -> LoginScreen(vm)
+            vm.profiles.isEmpty() || vm.addingAccount -> LoginScreen(vm)
+            !vm.profileChosen -> ProfilePicker(vm)
             lib == null -> LoadingOrError(vm)
             else -> HomeRoot(vm, lib)
         }
@@ -107,17 +112,28 @@ private fun LoadingOrError(vm: AppViewModel) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-            Text("Kanapé", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black, color = Accent)
-            Spacer(Modifier.height(24.dp))
+            Lockup(56.dp)
+            Spacer(Modifier.height(28.dp))
             if (vm.loading) {
                 CircularProgressIndicator(color = Accent)
                 Spacer(Modifier.height(16.dp))
-                Text("On prépare ton canapé…")
+                Text("Chargement de ${vm.activeProfile?.name ?: "ta liste"}…", color = Muted)
             } else {
                 Text(vm.error ?: "Erreur", color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(16.dp))
-                Button(onClick = { vm.reload() }, modifier = Modifier.focusGlow(scale = 1.05f)) { Text("Réessayer") }
-                TextButton(onClick = { vm.logout() }) { Text("Changer de compte") }
+                Button(
+                    onClick = { vm.reload() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.05f),
+                ) { Text("Réessayer", fontWeight = FontWeight.Bold) }
+                if (vm.profiles.size > 1) {
+                    TextButton(onClick = { vm.switchProfile() }, modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.05f)) {
+                        Text("Changer de profil", color = Color.White)
+                    }
+                }
+                TextButton(onClick = { vm.startAddAccount() }, modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.05f)) {
+                    Text("Ajouter un autre compte", color = Color.White)
+                }
             }
         }
     }
@@ -130,6 +146,7 @@ enum class Section(val label: String, val icon: ImageVector) {
     MOVIES("Films", Icons.Filled.Star),
     SERIES("Séries", Icons.AutoMirrored.Filled.List),
     MYLIST("Ma liste", Icons.Filled.Favorite),
+    SETTINGS("Réglages", Icons.Filled.Settings),
 }
 
 /** Lance une chaîne en direct avec toute sa liste pour zapper. */
@@ -149,19 +166,20 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
     val ctx = LocalContext.current
     val tv = LocalIsTv.current
     var section by rememberSaveable { mutableStateOf(Section.HOME) }
-    var detail by remember { mutableStateOf<Entry?>(null) }
+    // Pile des fiches ouvertes (une fiche peut en ouvrir une autre via « Titres similaires »)
+    val details = remember { mutableStateListOf<Entry>() }
 
-    val shown = detail
+    val open: (Entry, List<Entry>) -> Unit = { e, list ->
+        if (e.kind == Kind.LIVE) ctx.playLive(lib, e, list) else details.add(e)
+    }
+
+    val shown = details.lastOrNull()
     if (shown != null) {
-        BackHandler { detail = null }
-        DetailScreen(vm, shown, onBack = { detail = null })
+        BackHandler { details.removeAt(details.lastIndex) }
+        DetailScreen(vm, shown, onBack = { details.removeAt(details.lastIndex) }, onOpen = { details.add(it) })
         return
     }
     BackHandler(enabled = section != Section.HOME) { section = Section.HOME }
-
-    val open: (Entry, List<Entry>) -> Unit = { e, list ->
-        if (e.kind == Kind.LIVE) ctx.playLive(lib, e, list) else detail = e
-    }
 
     val content: @Composable () -> Unit = {
         when (section) {
@@ -171,26 +189,33 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
             Section.SERIES -> Catalog(vm, lib.series, lib.seriesCats, "Séries", open)
             Section.MYLIST -> MyList(vm, lib, open)
             Section.SEARCH -> SearchScreen(lib, open)
+            Section.SETTINGS -> SettingsScreen(vm)
         }
     }
 
     if (tv) {
-        // Fire TV : menu latéral à gauche, comme Netflix sur téléviseur
-        Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            SideMenu(section, onSelect = { section = it }, onReload = { vm.reload() }, onLogout = { vm.logout() })
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+        // Fire TV : menu latéral qui se déplie quand on y entre, comme Netflix sur téléviseur
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Box(Modifier.fillMaxSize().padding(start = 84.dp)) {
                 content()
                 if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter), color = Accent)
             }
+            SideMenu(vm, section, onSelect = { section = it })
         }
     } else {
         Scaffold(
+            containerColor = Night,
             bottomBar = {
-                NavigationBar(containerColor = Color(0xFF0E0E13)) {
-                    Section.entries.filter { it != Section.SEARCH }.forEach { s ->
+                NavigationBar(containerColor = Color(0xFF0C0C0C)) {
+                    listOf(Section.HOME, Section.LIVE, Section.MOVIES, Section.SERIES, Section.MYLIST).forEach { s ->
                         NavigationBarItem(
                             selected = section == s, onClick = { section = s },
                             icon = { Icon(s.icon, null) }, label = { Text(s.label, maxLines = 1) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color.White, selectedTextColor = Color.White,
+                                unselectedIconColor = Muted, unselectedTextColor = Muted,
+                                indicatorColor = Color(0xFF2A2A2A),
+                            ),
                         )
                     }
                 }
@@ -202,16 +227,16 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
                 Row(
                     Modifier.fillMaxWidth().background(
                         Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent))
-                    ).statusBarsPadding().padding(start = 16.dp, end = 4.dp),
+                    ).statusBarsPadding().padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        "Kanapé", color = Accent, fontWeight = FontWeight.Black,
-                        style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { section = Section.SEARCH }) { Icon(Icons.Filled.Search, "Rechercher") }
-                    IconButton(onClick = { vm.reload() }) { Icon(Icons.Filled.Refresh, "Actualiser") }
-                    IconButton(onClick = { vm.logout() }) { Icon(Icons.AutoMirrored.Filled.ExitToApp, "Se déconnecter") }
+                    LogoMark(34.dp, Modifier.clickable { section = Section.HOME })
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = { section = Section.SEARCH }) { Icon(Icons.Filled.Search, "Rechercher", tint = Color.White) }
+                    IconButton(onClick = { section = Section.SETTINGS }) { Icon(Icons.Filled.Settings, "Réglages", tint = Color.White) }
+                    vm.activeProfile?.let { p ->
+                        ProfileAvatar(p, 30.dp, Modifier.clickable { if (vm.profiles.size > 1) vm.switchProfile() else section = Section.SETTINGS })
+                    }
                 }
                 if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding(), color = Accent)
             }
@@ -220,46 +245,69 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
 }
 
 @Composable
-private fun SideMenu(current: Section, onSelect: (Section) -> Unit, onReload: () -> Unit, onLogout: () -> Unit) {
+private fun SideMenu(vm: AppViewModel, current: Section, onSelect: (Section) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val width by animateDpAsState(if (expanded) 250.dp else 84.dp, label = "menu")
     Column(
-        Modifier.fillMaxHeight().width(210.dp)
-            .background(Brush.horizontalGradient(listOf(Color(0xFF060608), Color(0xFF0B0B0F))))
-            .padding(vertical = 28.dp, horizontal = 14.dp),
+        Modifier.fillMaxHeight().width(width)
+            .background(
+                if (expanded) Brush.horizontalGradient(listOf(Color(0xF2000000), Color(0xE6000000), Color(0x00000000)))
+                else Brush.horizontalGradient(listOf(Color(0xFF0A0A0A), Color(0xFF0A0A0A)))
+            )
+            .onFocusChanged { expanded = it.hasFocus }
+            .padding(vertical = 26.dp, horizontal = 14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            "Kanapé", color = Accent, fontWeight = FontWeight.Black,
-            style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 12.dp, bottom = 24.dp),
-        )
-        Section.entries.forEach { s ->
-            MenuItem(s.label, s.icon, selected = s == current) { onSelect(s) }
+        Box(Modifier.height(48.dp).padding(start = 6.dp), contentAlignment = Alignment.CenterStart) {
+            if (expanded) Lockup(34.dp) else LogoMark(40.dp)
+        }
+        Spacer(Modifier.height(10.dp))
+        vm.activeProfile?.let { p ->
+            MenuRow(expanded, selected = false, label = p.name, sub = if (vm.profiles.size > 1) "Changer de profil" else null,
+                icon = { ProfileAvatar(p, 28.dp) }) { if (vm.profiles.size > 1) vm.switchProfile() else onSelect(Section.SETTINGS) }
+        }
+        Spacer(Modifier.height(12.dp))
+        Section.entries.filter { it != Section.SETTINGS }.forEach { s ->
+            MenuRow(expanded, s == current, s.label, null, { Icon(s.icon, null, tint = it) }) { onSelect(s) }
         }
         Spacer(Modifier.weight(1f))
-        MenuItem("Actualiser", Icons.Filled.Refresh, selected = false, onClick = onReload)
-        MenuItem("Déconnexion", Icons.AutoMirrored.Filled.ExitToApp, selected = false, onClick = onLogout)
+        MenuRow(expanded, current == Section.SETTINGS, Section.SETTINGS.label, null,
+            { Icon(Section.SETTINGS.icon, null, tint = it) }) { onSelect(Section.SETTINGS) }
     }
 }
 
 @Composable
-private fun MenuItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun MenuRow(
+    expanded: Boolean,
+    selected: Boolean,
+    label: String,
+    sub: String?,
+    icon: @Composable (Color) -> Unit,
+    onClick: () -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
+    val c = when {
+        focused -> Color.Black
+        selected -> Color.White
+        else -> Color(0xFF9A9A9A)
+    }
     Row(
         Modifier.fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(if (focused) Color.White else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val c = when {
-            focused -> Color.Black
-            selected -> Color.White
-            else -> Color(0xFF9A9AA5)
+        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { icon(if (selected && !focused) Accent else c) }
+        if (expanded) {
+            Spacer(Modifier.width(16.dp))
+            Column {
+                Text(label, color = c, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                if (sub != null) Text(sub, color = if (focused) Color.DarkGray else Muted, style = MaterialTheme.typography.bodySmall)
+            }
         }
-        Icon(icon, null, tint = if (selected && !focused) Accent else c)
-        Spacer(Modifier.width(14.dp))
-        Text(label, color = c, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
 

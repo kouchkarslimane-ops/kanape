@@ -36,6 +36,14 @@ Le code a été écrit sans pouvoir être compilé : **commencer par le compiler
 - **Zapping téléphone** : glisser ↑↓, toucher pour le bandeau, bouton liste en haut.
 - **Films/épisodes à la télécommande** : ◀▶ = ±10 s quand les commandes sont masquées, ⏪⏩ = ±10 s, Retour masque puis quitte.
 
+## Version 1.1
+- Logo : canapé rouge avec le triangle « lecture » creusé dans le dossier (`logo_mark.xml`), logotype en police Anton (`res/font/anton.ttf`, licence SIL OFL).
+- Palette Netflix : rouge `#E50914`, fond `#141414`, panneaux `#181818`, boutons secondaires gris translucide.
+- Plusieurs comptes (profils) : écran « Qui regarde ? », favoris et historique propres à chaque compte (`Settings.kt`).
+- Réglages : qualité max (Auto, 4K, 1080p, 720p, 480p, 360p), langue des sous-titres, langue audio, format d'image, épisode suivant auto, sens du zapping, logo animé.
+- Lecteur : touche ≡ = panneau Audio / Sous-titres / Qualité / Image (pistes réelles du flux), badge de qualité dans le bandeau.
+- Fiches : bande-annonce (YouTube, ou recherche YouTube si le fournisseur n'en donne pas), distribution, réalisation, genres, titres similaires.
+
 ## Déjà en place
 Connexion Xtream/M3U mémorisée ; Accueil / Direct / Films / Séries / Ma liste / Recherche ; page de détail (fiche via
 `get_vod_info` / `get_series_info`) ; lecteur avec qualité max par défaut, tampon élargi, reconnexion automatique (5 essais),
@@ -67,5 +75,6 @@ Issu de l'étude des concurrents (voir `ANALYSE.md`).
 - `Models.kt` modèles + `PlayQueue` · `Http.kt` OkHttp · `XtreamApi.kt` · `M3uParser.kt` · `Storage.kt` (compte, favoris, récents, positions)
 - `AppViewModel.kt` état · `Ui.kt` thème, détection TV, `focusGlow`, cartes, rangées
 - `Splash.kt` logo animé à l'ouverture (image `res/drawable-nodpi/logo_splash.webp`)
+- `Settings.kt` profils (« Qui regarde ? »), avatars, écran Réglages
 - `Login.kt` · `Home.kt` (accueil, menu, direct, ma liste, recherche) · `Detail.kt` (fiche film/série)
 - `PlayerActivity.kt` lecteur + zapping télécommande

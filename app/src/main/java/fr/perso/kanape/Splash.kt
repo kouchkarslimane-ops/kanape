@@ -46,6 +46,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -174,9 +175,8 @@ fun SplashScreen(onDone: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text(
-                "Kanapé", color = Accent, fontWeight = FontWeight.Black,
-                style = MaterialTheme.typography.headlineMedium,
+            Wordmark(
+                size = 40.sp,
                 modifier = Modifier.graphicsLayer {
                     alpha = word.value
                     translationY = (1f - word.value) * 24f

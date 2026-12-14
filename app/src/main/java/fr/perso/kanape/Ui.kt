@@ -39,7 +39,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -49,8 +57,14 @@ import coil.compose.AsyncImage
 
 // ---------------------------------------------------------------- Thème
 
-val Accent = Color(0xFFE8743B)   // orange « cuir de canapé »
-val Night = Color(0xFF0B0B0F)
+// Palette Netflix
+val Accent = Color(0xFFE50914)   // rouge
+val Night = Color(0xFF141414)    // fond
+val Panel = Color(0xFF181818)    // cartes, panneaux
+val Muted = Color(0xFF808080)    // texte secondaire
+
+/** Police du logotype (Anton, licence libre SIL OFL, incluse dans l'app). */
+val Brand = FontFamily(Font(R.font.anton))
 
 @Composable
 fun KanapeTheme(content: @Composable () -> Unit) {
@@ -58,12 +72,17 @@ fun KanapeTheme(content: @Composable () -> Unit) {
         colorScheme = darkColorScheme(
             primary = Accent,
             onPrimary = Color.White,
-            secondaryContainer = Color(0xFF4A2A1A),
+            secondaryContainer = Color(0xB36D6D6E),
             onSecondaryContainer = Color.White,
             background = Night,
-            surface = Color(0xFF141419),
-            surfaceVariant = Color(0xFF23232B),
-            surfaceContainer = Color(0xFF141419),
+            onBackground = Color.White,
+            surface = Panel,
+            onSurface = Color.White,
+            surfaceVariant = Color(0xFF2F2F2F),
+            onSurfaceVariant = Color(0xFFB3B3B3),
+            surfaceContainer = Panel,
+            surfaceContainerHigh = Color(0xFF232323),
+            error = Color(0xFFFF4D57),
         ),
         content = content,
     )
@@ -195,5 +214,29 @@ fun Rail(
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------- Logo
+
+@Composable
+fun Wordmark(size: TextUnit = 28.sp, modifier: Modifier = Modifier) {
+    Text(
+        "KANAPÉ", color = Accent, fontFamily = Brand, fontSize = size,
+        letterSpacing = (size.value * 0.04f).sp, modifier = modifier,
+    )
+}
+
+@Composable
+fun LogoMark(size: Dp, modifier: Modifier = Modifier) {
+    Image(painterResource(R.drawable.logo_mark), contentDescription = "Kanapé", modifier = modifier.size(size))
+}
+
+@Composable
+fun Lockup(height: Dp, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        LogoMark(height)
+        Spacer(Modifier.width(height * 0.18f))
+        Wordmark((height.value * 0.78f).sp)
     }
 }
