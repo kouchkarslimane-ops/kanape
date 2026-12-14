@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -134,8 +135,8 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                 }
                 Column(Modifier.align(Alignment.BottomStart).padding(start = hPad(), end = hPad(), top = if (tv) 56.dp else 12.dp, bottom = 12.dp)) {
                     Text(
-                        e.title, style = if (tv) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Black, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        e.title.uppercase(), fontFamily = Brand, fontSize = if (tv) 52.sp else 34.sp,
+                        lineHeight = if (tv) 54.sp else 36.sp, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                     val meta = listOfNotNull(
                         details?.year, details?.duration, details?.genre, details?.rating?.let { "★ $it" },
@@ -153,7 +154,17 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
             Column(Modifier.padding(horizontal = hPad()).widthIn(max = 760.dp)) {
                 val movieProgress = if (!isSeries) vm.progress(e.url) else null
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(
+                    val resume = if (isSeries) nextEp?.let { vm.progress(it.url) } != null else movieProgress != null
+                    NfButton(
+                        when {
+                            isSeries && nextEp != null && resume -> "Reprendre S${nextEp.season} : É${nextEp.number}"
+                            isSeries && nextEp != null -> "Lecture S${nextEp.season} : É${nextEp.number}"
+                            isSeries && eps == null -> "Chargement…"
+                            resume -> "Reprendre"
+                            else -> "Lecture"
+                        },
+                        Icons.Filled.PlayArrow, primary = true,
+                        modifier = Modifier.focusRequester(playFocus),
                         onClick = onPlay@{
                             if (isSeries) {
                                 val all = eps ?: return@onPlay
@@ -162,34 +173,8 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                                 playEpisodes(list, list.indexOf(target).coerceAtLeast(0))
                             } else ctx.playEntry(e)
                         },
-                        enabled = !isSeries || !eps.isNullOrEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        modifier = Modifier.focusRequester(playFocus).focusGlow(RoundedCornerShape(50), 1.06f),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, null)
-                        Spacer(Modifier.width(6.dp))
-                        val resume = if (isSeries) nextEp?.let { vm.progress(it.url) } != null else movieProgress != null
-                        Text(
-                            when {
-                                isSeries && nextEp != null && resume -> "Reprendre S${nextEp.season} É${nextEp.number}"
-                                isSeries && nextEp != null -> "Lecture S${nextEp.season} É${nextEp.number}"
-                                resume -> "Reprendre"
-                                else -> "Lecture"
-                            },
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    val inList = e.key in vm.favorites
-                    FilledTonalButton(
-                        onClick = { vm.toggleFavorite(e) },
-                        modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.06f),
-                    ) {
-                        Icon(if (inList) Icons.Filled.Check else Icons.Filled.Add, null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ma liste")
-                    }
-                    FilledTonalButton(
-                        onClick = {
+                    )
+                    NfButton("Bande-annonce", null, primary = false, onClick = {
                             val known = TrailerFinder.youtubeId(details?.trailer)
                             if (known != null) TrailerActivity.start(ctx, known)
                             else scope.launch {
@@ -198,11 +183,9 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                                 if (found != null) TrailerActivity.start(ctx, found)
                                 else Toast.makeText(ctx, "Aucune bande-annonce trouvée pour ce titre.", Toast.LENGTH_LONG).show()
                             }
-                        },
-                        modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.06f),
-                    ) {
-                        Text("▶  Bande-annonce")
-                    }
+                    })
+                    val inList = e.key in vm.favorites
+                    NfRoundButton(if (inList) Icons.Filled.Check else Icons.Filled.Add, "Ma liste") { vm.toggleFavorite(e) }
                 }
                 if (movieProgress != null) {
                     Spacer(Modifier.height(10.dp))

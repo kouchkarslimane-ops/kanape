@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -627,10 +628,17 @@ private fun ChannelBanner(item: Playable, number: Int, tv: Boolean, videoHeight:
             .padding(horizontal = if (tv) 56.dp else 20.dp, vertical = if (tv) 36.dp else 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "$number", color = Accent, fontWeight = FontWeight.Black,
-                style = if (tv) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
-            )
+            // Numéro de la chaîne dans une vignette, façon Netflix
+            Box(
+                Modifier.size(if (tv) 68.dp else 48.dp).clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF1F1F1F)).border(1.dp, Color(0xFF333333), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "$number", color = Color.White, fontWeight = FontWeight.Black,
+                    style = if (tv) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                )
+            }
             Spacer(Modifier.width(18.dp))
             Box(
                 Modifier.size(width = if (tv) 120.dp else 84.dp, height = if (tv) 68.dp else 48.dp)
@@ -650,6 +658,12 @@ private fun ChannelBanner(item: Playable, number: Int, tv: Boolean, videoHeight:
                     style = if (tv) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "EN DIRECT", color = Color.White, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.background(Accent, RoundedCornerShape(3.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     if (videoHeight > 0) {
                         Text(
                             qualityShort(videoHeight), color = Color.White, fontWeight = FontWeight.Bold,

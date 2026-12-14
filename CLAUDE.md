@@ -95,3 +95,10 @@ Issu de l'étude des concurrents (voir `ANALYSE.md`).
 - `Settings.kt` profils (« Qui regarde ? »), avatars, écran Réglages
 - `Login.kt` · `Home.kt` (accueil, menu, direct, ma liste, recherche) · `Detail.kt` (fiche film/série)
 - `PlayerActivity.kt` lecteur + zapping télécommande
+
+## Version 1.4 (façon Netflix, d'après la maquette « Kanapé façon Netflix »)
+- Fire TV : `TvBrowse` (Browse.kt) pour Accueil, Films, Séries. En haut, grande affiche (Lecture / Plus d'infos / Ma liste) ;
+  en descendant, le haut présente le titre sélectionné (`LocalSpotlight`) et les rangées restent en bas ; ▲ depuis la 1re rangée remonte.
+- Rangée « Top 10 » avec grands chiffres en contour (`Top10Rail`). Boutons Netflix (`NfButton`, `NfRoundButton`) : gris, blanc au focus.
+- Titres en police Anton majuscules (affiche, fiche). Téléphone : affiche arrondie centrée (`PhoneHero`) et filtres Séries / Films / Direct.
+- Lecteur direct : numéro dans une vignette et étiquette « EN DIRECT ».

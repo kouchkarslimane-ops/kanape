@@ -3,6 +3,7 @@ package fr.perso.kanape
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -250,12 +251,35 @@ private fun HomeRoot(vm: AppViewModel, lib: Library) {
                     ).statusBarsPadding().padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LogoMark(34.dp, Modifier.clickable { section = Section.HOME })
+                    if (section == Section.HOME || section == Section.MOVIES || section == Section.SERIES) {
+                        Wordmark(24.sp, Modifier.clickable { section = Section.HOME })
+                    } else {
+                        LogoMark(34.dp, Modifier.clickable { section = Section.HOME })
+                    }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { section = Section.SEARCH }) { Icon(Icons.Filled.Search, "Rechercher", tint = Color.White) }
                     IconButton(onClick = { section = Section.SETTINGS }) { Icon(Icons.Filled.Settings, "Réglages", tint = Color.White) }
                     vm.activeProfile?.let { p ->
                         ProfileAvatar(p, 30.dp, Modifier.clickable { if (vm.profiles.size > 1) vm.switchProfile() else section = Section.SETTINGS })
+                    }
+                }
+                if (section == Section.HOME || section == Section.MOVIES || section == Section.SERIES) {
+                    // Filtres façon Netflix mobile, sous la barre du haut
+                    Row(
+                        Modifier.statusBarsPadding().padding(top = 50.dp, start = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(Section.SERIES to "Séries", Section.MOVIES to "Films", Section.LIVE to "Direct").forEach { (s, label) ->
+                            val sel = section == s
+                            Text(
+                                label, color = if (sel) Color.Black else Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                                modifier = Modifier.clip(RoundedCornerShape(18.dp))
+                                    .background(if (sel) Color.White else Color(0x66000000))
+                                    .border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(18.dp))
+                                    .clickable { section = if (sel) Section.HOME else s }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
                 if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding(), color = Accent)
@@ -353,6 +377,23 @@ private fun HomeFeed(vm: AppViewModel, lib: Library, open: (Entry, List<Entry>) 
     val initialFocus = rememberSaveable(saver = InitialFocus.Saver) { InitialFocus() }
     val exp = vm.accountInfo?.expires
     val daysLeft = exp?.let { ((it - System.currentTimeMillis()) / 86_400_000L).toInt() }
+    if (LocalIsTv.current) {
+        val notice = when {
+            daysLeft == null || daysLeft > 7 -> null
+            daysLeft < 0 -> "ABONNEMENT EXPIRÉ"
+            daysLeft == 0 -> "L'ABONNEMENT EXPIRE AUJOURD'HUI"
+            else -> "L'ABONNEMENT EXPIRE DANS $daysLeft J"
+        }
+        val specs = listOf(
+            RailSpec("Continuer à regarder", continueWatching, progress = { e -> e.url?.let { vm.progress(it) } }),
+            RailSpec("Tes chaînes récentes", recentChannels),
+            RailSpec("Ma liste", myList),
+            RailSpec("Top 10 des mieux notés", topRated, top10 = true),
+            RailSpec("Nouveautés", newest),
+        ) + rails.map { RailSpec(it.first, it.second) }
+        TvBrowse(vm, featured, specs.filter { it.entries.isNotEmpty() }, open, listState, initialFocus, notice)
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
         item { if (featured != null) Hero(vm, featured, open, initialFocus) else Spacer(Modifier.height(80.dp)) }
         if (daysLeft != null && daysLeft <= 7) {
@@ -370,8 +411,8 @@ private fun HomeFeed(vm: AppViewModel, lib: Library, open: (Entry, List<Entry>) 
         item { Rail("Continuer à regarder", continueWatching, open) { e -> e.url?.let { vm.progress(it) } } }
         item { Rail("Tes chaînes récentes", recentChannels, open) }
         item { Rail("Ma liste", myList, open) }
+        item { Top10Rail("Top 10 des mieux notés", topRated, open) }
         item { Rail("Nouveautés", newest, open) }
-        item { Rail("Les mieux notés", topRated, open) }
         items(rails, key = { it.first }) { (title, entries) -> Rail(title, entries, open) }
     }
 }
@@ -414,6 +455,13 @@ fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit, initial
     }
 
     val inList = e.key in vm.favorites
+    if (!tv) {
+        PhoneHero(e, details, inList,
+            onPlay = { if (e.url != null) ctx.playEntry(e) else open(e, emptyList()) },
+            onInfo = { open(e, emptyList()) },
+            onFav = { vm.toggleFavorite(e) })
+        return
+    }
     // Sur TV : plus haut, et une marge en haut pour que rien ne passe sous le bord de l'écran
     Box(Modifier.fillMaxWidth().height(if (tv) 430.dp else 480.dp)) {
         AsyncImage(
@@ -512,10 +560,19 @@ private fun Catalog(
         EmptyMessage("Aucun contenu dans « $label » chez ton fournisseur.")
         return
     }
+    val progressOf: (Entry) -> Float? = { e -> e.url?.let { vm.progress(it) } }
+    if (LocalIsTv.current) {
+        val specs = listOf(
+            RailSpec("Top 10 · $label", topRated, top10 = true),
+            RailSpec("Ajoutés récemment", newest),
+        ) + rails.map { (t, l) -> RailSpec(t, l, progress = progressOf) }
+        TvBrowse(vm, featured, specs.filter { it.entries.isNotEmpty() }, open, listState, initialFocus)
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
         item { if (featured != null) Hero(vm, featured, open, initialFocus) else Spacer(Modifier.height(80.dp)) }
+        item { Top10Rail("Top 10 · $label", topRated, open) }
         item { Rail("Ajoutés récemment", newest, open) }
-        item { Rail("Les mieux notés", topRated, open) }
         items(rails, key = { it.first }) { (title, list) ->
             Rail(title, list, open) { e -> e.url?.let { vm.progress(it) } }
         }
@@ -755,5 +812,33 @@ class InitialFocus(var done: Boolean = false) {
     companion object {
         val Saver: androidx.compose.runtime.saveable.Saver<InitialFocus, Boolean> =
             androidx.compose.runtime.saveable.Saver(save = { it.done }, restore = { InitialFocus(it) })
+    }
+}
+
+
+/** Téléphone : grande affiche arrondie au centre, façon Netflix mobile. */
+@Composable
+private fun PhoneHero(e: Entry, d: Details?, inList: Boolean, onPlay: () -> Unit, onInfo: () -> Unit, onFav: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 96.dp, bottom = 8.dp)
+            .height(460.dp).clip(RoundedCornerShape(10.dp)).background(Panel).clickable(onClick = onInfo),
+    ) {
+        AsyncImage(model = e.logo ?: d?.backdrop, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0xE6000000))))
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                e.title.uppercase(), fontFamily = Brand, fontSize = 34.sp, lineHeight = 36.sp, color = Color.White,
+                maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            d?.genre?.let { Text(it.replace(",", " ·"), color = Color(0xFFD2D2D2), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NfButton("Lecture", Icons.Filled.PlayArrow, primary = true, modifier = Modifier.weight(1f), onClick = onPlay)
+                NfButton("Ma liste", if (inList) Icons.Filled.Check else Icons.Filled.Add, primary = false, modifier = Modifier.weight(1f), onClick = onFav)
+            }
+        }
     }
 }

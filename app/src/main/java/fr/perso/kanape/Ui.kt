@@ -132,6 +132,8 @@ fun Modifier.focusGlow(shape: Shape = RoundedCornerShape(8.dp), scale: Float = 1
 class FocusMemory {
     var key: String? = null
     var featuredKey: String? = null
+    /** Fire TV : grande affiche affichée (true) ou rangées parcourues (false). */
+    var heroMode: Boolean = true
     val requester = androidx.compose.ui.focus.FocusRequester()
 }
 
@@ -149,11 +151,13 @@ fun Modifier.rememberFocus(id: String): Modifier {
 // ---------------------------------------------------------------- Cartes
 
 @Composable
-fun PosterCard(e: Entry, width: Dp, progress: Float?, id: String = e.key, onClick: () -> Unit) {
+fun PosterCard(e: Entry, width: Dp, progress: Float?, id: String = e.key, showTitle: Boolean = true, onClick: () -> Unit) {
+    val spot = LocalSpotlight.current
     Column(Modifier.width(width)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                 .rememberFocus(id)
+                .onFocusChanged { if (it.isFocused) spot?.invoke(e) }
                 .focusGlow()
                 .clip(RoundedCornerShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -185,20 +189,24 @@ fun PosterCard(e: Entry, width: Dp, progress: Float?, id: String = e.key, onClic
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            e.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (showTitle && spot == null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                e.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
 @Composable
 fun ChannelCard(e: Entry, width: Dp, id: String = e.key, onClick: () -> Unit) {
+    val spot = LocalSpotlight.current
     Column(Modifier.width(width)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .rememberFocus(id)
+                .onFocusChanged { if (it.isFocused) spot?.invoke(e) }
                 .focusGlow()
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF1E1E26))
