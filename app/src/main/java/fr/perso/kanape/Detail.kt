@@ -288,13 +288,23 @@ private fun InfoLine(label: String, value: String) {
 private fun ActorCard(name: String, size: Dp) {
     val hue = (name.hashCode() and 0x7fffffff) % 360
     val initials = name.split(' ').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }
+    val ctx = LocalContext.current
+    var photo by remember(name) { mutableStateOf<String?>(null) }
+    LaunchedEffect(name) { photo = ActorPhotos.get(ctx, name) }
     Column(Modifier.width(size + 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(size).clip(CircleShape)
                 .background(Brush.linearGradient(listOf(Color.hsl(hue.toFloat(), 0.35f, 0.32f), Color.hsl(((hue + 40) % 360).toFloat(), 0.35f, 0.16f)))),
             contentAlignment = Alignment.Center,
         ) {
+            // Initiales en attendant la photo (ou si aucune photo n'est trouvée)
             Text(initials, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+            if (photo != null) {
+                AsyncImage(
+                    model = photo, contentDescription = name, contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         Spacer(Modifier.height(6.dp))
         Text(

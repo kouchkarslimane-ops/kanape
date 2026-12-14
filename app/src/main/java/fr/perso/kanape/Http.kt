@@ -38,8 +38,13 @@ object Http {
         .followSslRedirects(true)
         .addInterceptor { chain ->
             val req = chain.request()
-            if (req.header("User-Agent") != null) chain.proceed(req)
-            else chain.proceed(req.newBuilder().header("User-Agent", userAgent).build())
+            val host = req.url.host
+            val ua = when {
+                req.header("User-Agent") != null -> null
+                host.endsWith("wikipedia.org") || host.endsWith("wikimedia.org") -> ActorPhotos.AGENT
+                else -> userAgent
+            }
+            if (ua == null) chain.proceed(req) else chain.proceed(req.newBuilder().header("User-Agent", ua).build())
         }
         .build()
 
