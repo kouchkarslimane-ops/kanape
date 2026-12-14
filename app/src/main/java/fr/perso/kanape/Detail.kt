@@ -69,11 +69,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 
 @Composable
 fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry) -> Unit) {
     val ctx = LocalContext.current
     val tv = LocalIsTv.current
+    val scope = rememberCoroutineScope()
     val isSeries = e.kind == Kind.SERIES && e.url == null
 
     var details by remember(e.key) { mutableStateOf<Details?>(null) }
@@ -179,7 +182,16 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                         Text("Ma liste")
                     }
                     FilledTonalButton(
-                        onClick = { ctx.openTrailer(details?.trailer, e.title) },
+                        onClick = {
+                            val known = TrailerFinder.youtubeId(details?.trailer)
+                            if (known != null) TrailerActivity.start(ctx, known)
+                            else scope.launch {
+                                Toast.makeText(ctx, "Recherche de la bande-annonce…", Toast.LENGTH_SHORT).show()
+                                val found = TrailerFinder.find(ctx, e.key, e.title, details?.year)
+                                if (found != null) TrailerActivity.start(ctx, found)
+                                else Toast.makeText(ctx, "Aucune bande-annonce trouvée pour ce titre.", Toast.LENGTH_LONG).show()
+                            }
+                        },
                         modifier = Modifier.focusGlow(RoundedCornerShape(50), 1.06f),
                     ) {
                         Text("▶  Bande-annonce")
@@ -314,31 +326,7 @@ private fun ActorCard(name: String, size: Dp) {
     }
 }
 
-/** Ouvre la bande-annonce dans YouTube ; sans lien connu, lance une recherche « titre bande annonce ». */
-fun Context.openTrailer(trailer: String?, title: String) {
-    val idRe = Regex("""(?:v=|youtu\.be/|embed/|shorts/)([A-Za-z0-9_-]{11})""")
-    val raw = trailer?.trim().orEmpty()
-    val id = idRe.find(raw)?.groupValues?.get(1) ?: raw.takeIf { Regex("^[A-Za-z0-9_-]{11}$").matches(it) }
-    // Bande-annonce connue : lecture directe dans Kanapé
-    if (id != null) {
-        TrailerActivity.start(this, id)
-        return
-    }
-    // Sinon, recherche sur YouTube (le fournisseur n'a pas donné de lien pour ce titre)
-    Toast.makeText(this, "Pas de bande-annonce fournie pour ce titre : recherche sur YouTube…", Toast.LENGTH_SHORT).show()
-    val query = Uri.encode("$title bande annonce")
-    val intents = listOf(
-        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$query")),
-    )
-    for (i in intents) {
-        try {
-            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            return
-        } catch (_: ActivityNotFoundException) {
-        }
-    }
-    Toast.makeText(this, "Installe l'app YouTube pour voir la bande-annonce.", Toast.LENGTH_LONG).show()
-}
+
 
 @Composable
 private fun EpisodeRow(ep: Episode, fallback: String?, progress: Float?, onClick: () -> Unit) {
