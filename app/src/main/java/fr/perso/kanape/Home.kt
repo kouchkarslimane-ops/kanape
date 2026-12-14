@@ -80,6 +80,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -362,7 +363,8 @@ fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit) {
     if (tv) LaunchedEffect(Unit) { delay(150); runCatching { playFocus.requestFocus() } }
 
     val inList = e.key in vm.favorites
-    Box(Modifier.fillMaxWidth().height(if (tv) 360.dp else 480.dp)) {
+    // Sur TV : plus haut, et une marge en haut pour que rien ne passe sous le bord de l'écran
+    Box(Modifier.fillMaxWidth().height(if (tv) 430.dp else 480.dp)) {
         AsyncImage(
             model = details?.backdrop ?: e.logo, contentDescription = null,
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
@@ -377,12 +379,12 @@ fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit) {
         }
         Column(
             Modifier.align(if (tv) Alignment.BottomStart else Alignment.BottomCenter)
-                .padding(horizontal = hPad(), vertical = 20.dp)
-                .widthIn(max = 620.dp),
+                .padding(start = hPad(), end = hPad(), top = if (tv) 64.dp else 20.dp, bottom = if (tv) 28.dp else 20.dp)
+                .widthIn(max = 640.dp),
             horizontalAlignment = if (tv) Alignment.Start else Alignment.CenterHorizontally,
         ) {
             Text(
-                e.name, style = if (tv) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
+                e.title, style = MaterialTheme.typography.headlineLarge.copy(lineHeight = 40.sp),
                 fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White,
             )
             val meta = listOfNotNull(details?.year, details?.genre, details?.rating?.let { "★ $it" }).joinToString("  ·  ")
@@ -392,7 +394,7 @@ fun Hero(vm: AppViewModel, e: Entry, open: (Entry, List<Entry>) -> Unit) {
             }
             if (tv) details?.plot?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(it, color = Color(0xFFE0E0E6), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(it, color = Color(0xFFE0E0E6), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -560,7 +562,7 @@ private fun ChannelRow(number: Int, c: Entry, fav: Boolean, onClick: () -> Unit,
                 modifier = Modifier.size(width = 64.dp, height = 40.dp),
             )
             Spacer(Modifier.width(14.dp))
-            Text(c.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
         IconButton(onClick = onFav, modifier = Modifier.focusGlow(RoundedCornerShape(50))) {
             Icon(

@@ -135,7 +135,7 @@ fun PosterCard(e: Entry, width: Dp, progress: Float?, onClick: () -> Unit) {
         ) {
             if (e.logo == null) {
                 Text(
-                    e.name, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
+                    e.title, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.align(Alignment.Center).padding(8.dp),
                 )
             }
@@ -153,7 +153,7 @@ fun PosterCard(e: Entry, width: Dp, progress: Float?, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            e.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            e.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -171,7 +171,7 @@ fun ChannelCard(e: Entry, width: Dp, onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             if (e.logo == null) {
-                Text(e.name, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(8.dp))
+                Text(e.title, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(8.dp))
             }
             AsyncImage(
                 model = e.logo, contentDescription = e.name, contentScale = ContentScale.Fit,
@@ -180,7 +180,7 @@ fun ChannelCard(e: Entry, width: Dp, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            e.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            e.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

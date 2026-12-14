@@ -113,7 +113,7 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
         contentPadding = PaddingValues(bottom = 40.dp),
     ) {
         item {
-            Box(Modifier.fillMaxWidth().height(if (tv) 340.dp else 300.dp)) {
+            Box(Modifier.fillMaxWidth().height(if (tv) 380.dp else 300.dp)) {
                 AsyncImage(
                     model = details?.backdrop ?: e.logo, contentDescription = null,
                     contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
@@ -125,9 +125,9 @@ fun DetailScreen(vm: AppViewModel, e: Entry, onBack: () -> Unit, onOpen: (Entry)
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour", tint = Color.White)
                     }
                 }
-                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = hPad(), vertical = 12.dp)) {
+                Column(Modifier.align(Alignment.BottomStart).padding(start = hPad(), end = hPad(), top = if (tv) 56.dp else 12.dp, bottom = 12.dp)) {
                     Text(
-                        e.name, style = if (tv) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
+                        e.title, style = if (tv) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Black, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                     val meta = listOfNotNull(

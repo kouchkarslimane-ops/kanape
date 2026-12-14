@@ -17,6 +17,8 @@ data class Entry(
 ) {
     val key: String = "${kind.name}:$id"
     val search: String = normalize(name)
+    /** Titre affiché, sans les étiquettes du fournisseur (« FR - », « (2023) », « (KR) »…). */
+    val title: String = cleanTitle(name)
 }
 
 data class Episode(
@@ -118,6 +120,15 @@ object PlayQueue {
 }
 
 private val MARKS = Regex("\\p{Mn}+")
+private val TAG_PREFIX = Regex("^\\s*(?:\\[[^\\]]{1,12}\\]|[A-Z0-9+]{2,6})\\s*[-|:]\\s+")
+private val TAG_SUFFIX = Regex("\\s*[\\[(](?:\\d{4}|[A-Z]{2,4}|MULTI|VOSTFR|VF|VO|4K|HD|FHD|UHD|HDR)[\\])]\\s*$")
+
+fun cleanTitle(raw: String): String {
+    var t = raw.trim()
+    repeat(2) { t = TAG_PREFIX.replace(t, "") }
+    repeat(3) { t = TAG_SUFFIX.replace(t, "") }
+    return t.ifBlank { raw.trim() }
+}
 
 fun normalize(s: String): String =
     MARKS.replace(Normalizer.normalize(s, Normalizer.Form.NFD), "").lowercase()
