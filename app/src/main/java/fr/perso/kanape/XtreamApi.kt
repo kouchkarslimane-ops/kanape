@@ -22,15 +22,65 @@ class XtreamApi(private val acc: Account.Xtream) {
     private fun call(params: String): String =
         Http.getText("$base/player_api.php?username=$qUser&password=$qPass$params")
 
-    fun checkAuth() {
+    /** Vérifie le compte avec un agent donné (essai rapide). */
+    fun checkAuth(ua: String? = null) {
+        val text = Http.getText("$base/player_api.php?username=$qUser&password=$qPass", ua, quick = ua != null)
         val json = try {
-            JSONObject(call(""))
+            JSONObject(text.trim())
         } catch (e: org.json.JSONException) {
             throw IOException("Réponse inattendue : vérifie l'adresse du serveur")
         }
         val info = json.optJSONObject("user_info")
             ?: throw IOException("Réponse inattendue : vérifie l'adresse du serveur")
-        if (info.optInt("auth", 0) != 1) throw IOException("Identifiant ou mot de passe refusé")
+        if (info.optInt("auth", 0) != 1) {
+            val status = info.optString("status", "")
+            throw AuthRefused(
+                if (status.equals("Expired", true)) "Ton abonnement a expiré chez ton fournisseur."
+                else "Identifiant ou mot de passe refusé. Vérifie-les (attention aux espaces et aux majuscules)."
+            )
+        }
+    }
+
+    companion object {
+        /**
+         * Trouve une façon de se connecter qui marche : l'adresse telle quelle avec chaque agent,
+         * puis, si aucun port n'est indiqué, les ports Xtream courants. Renvoie le compte corrigé
+         * (adresse avec le bon port) et retient l'agent dans [Http.userAgent].
+         */
+        fun connect(acc: Account.Xtream): Account.Xtream {
+            var last: Exception? = null
+            candidates(acc.server).forEachIndexed { i, server ->
+                val agents = if (i == 0) Http.USER_AGENTS else Http.USER_AGENTS.take(3)
+                for (ua in agents) {
+                    val fixed = acc.copy(server = server)
+                    try {
+                        XtreamApi(fixed).checkAuth(ua)
+                        Http.userAgent = ua
+                        return fixed
+                    } catch (e: AuthRefused) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Serveur introuvable : inutile d'essayer d'autres agents sur cette adresse
+                        if (e is java.net.UnknownHostException && i == 0) throw e
+                        if (last == null || last !is HttpError || e is HttpError) last = e
+                        if (e is java.net.ConnectException || e is java.net.SocketTimeoutException) break
+                    }
+                }
+            }
+            throw last ?: IOException("Connexion impossible")
+        }
+
+        private fun candidates(raw: String): List<String> {
+            val clean = raw.trim().trimEnd('/').let {
+                if (it.startsWith("http://") || it.startsWith("https://")) it else "http://$it"
+            }.substringBefore("/player_api.php").substringBefore("/get.php")
+            val uri = runCatching { java.net.URI(clean) }.getOrNull() ?: return listOf(clean)
+            val host = uri.host ?: return listOf(clean)
+            if (uri.port != -1) return listOf(clean)
+            val scheme = uri.scheme ?: "http"
+            return listOf(clean, "$scheme://$host:8080", "$scheme://$host:25461", "$scheme://$host:8000", "$scheme://$host:2095")
+                .distinct()
+        }
     }
 
     private fun categories(action: String): List<Category> =

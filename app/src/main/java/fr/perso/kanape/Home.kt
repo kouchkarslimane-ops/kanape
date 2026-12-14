@@ -607,7 +607,12 @@ private fun SearchScreen(lib: Library, open: (Entry, List<Entry>) -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = if (LocalIsTv.current) 24.dp else 72.dp, bottom = 32.dp)) {
         item {
-            OutlinedTextField(
+            if (LocalIsTv.current) {
+                FormField(
+                    "Rechercher un titre ou une chaîne", query, { query = it }, last = true,
+                    modifier = Modifier.padding(horizontal = hPad()).focusRequester(focus),
+                )
+            } else OutlinedTextField(
                 value = query, onValueChange = { query = it },
                 placeholder = { Text("Titre, chaîne…") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },

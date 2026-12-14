@@ -65,39 +65,18 @@ fun LoginScreen(vm: AppViewModel) {
                 style = if (first) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall,
                 fontWeight = if (first) FontWeight.Normal else FontWeight.Bold,
             )
-            OutlinedTextField(
-                value = name, onValueChange = { name = it },
-                label = { Text("Nom du compte (ex : Maison, Sport, Papa)") },
-                singleLine = true, modifier = Modifier.fillMaxWidth(),
-            )
+            FormField("Nom du compte (ex : Maison, Sport, Papa)", name, { name = it })
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("Xtream Codes") })
                 FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("Playlist M3U") })
             }
             if (mode == 0) {
-                OutlinedTextField(
-                    value = server, onValueChange = { server = it },
-                    label = { Text("Serveur (ex : http://monserveur.com:8080)") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                )
-                OutlinedTextField(
-                    value = user, onValueChange = { user = it }, label = { Text("Identifiant") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = pass, onValueChange = { pass = it }, label = { Text("Mot de passe") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                )
+                FormField("Serveur (ex : http://monserveur.com:8080)", server, { server = it }, keyboardType = KeyboardType.Uri)
+                FormField("Identifiant", user, { user = it })
+                FormField("Mot de passe", pass, { pass = it }, password = true, last = true)
             } else {
-                OutlinedTextField(
-                    value = url, onValueChange = { url = it }, label = { Text("Adresse de la playlist M3U") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                )
+                FormField("Adresse de la playlist M3U", url, { url = it }, keyboardType = KeyboardType.Uri, last = true)
             }
             vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
@@ -123,7 +102,7 @@ fun LoginScreen(vm: AppViewModel) {
                 ) { Text("Annuler", color = Color.White) }
             }
             Text(
-                if (tv) "Avec la télécommande : sélectionne un champ puis appuie sur OK pour ouvrir le clavier."
+                if (tv) "Télécommande : ▲▼ pour passer d'une case à l'autre, OK pour écrire, « Suivant » sur le clavier pour continuer."
                 else "Le premier chargement peut prendre un moment si ta liste est grande.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

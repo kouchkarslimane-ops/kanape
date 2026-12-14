@@ -96,8 +96,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun addAccount(name: String, acc: Account) {
         val id = "p" + System.currentTimeMillis()
         val profile = Profile(id, name.ifBlank { "Compte ${profiles.size + 1}" }, acc, profiles.size % PROFILE_COLORS.size)
-        load(acc) {
-            profiles = profiles + profile
+        load(acc) { fixed ->
+            profiles = profiles + profile.copy(account = fixed)
             storage.saveProfiles(profiles)
             setActive(id)
             profileChosen = true
@@ -143,27 +143,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         account?.let { load(it) }
     }
 
-    private fun load(acc: Account, onSuccess: (() -> Unit)? = null) {
+    private fun load(acc: Account, onSuccess: ((Account) -> Unit)? = null) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             loading = true
             error = null
             try {
-                val lib = withContext(Dispatchers.IO) {
+                val (fixed, lib) = withContext(Dispatchers.IO) {
                     when (acc) {
-                        is Account.Xtream -> XtreamApi(acc).run {
-                            checkAuth()
-                            loadLibrary()
+                        is Account.Xtream -> {
+                            val ok = XtreamApi.connect(acc)
+                            ok to XtreamApi(ok).loadLibrary()
                         }
-                        is Account.M3u -> Http.readLines(acc.url.trim()) { M3uParser.parse(it) }
+                        is Account.M3u -> acc to Http.readLines(acc.url.trim()) { M3uParser.parse(it) }
                     }
                 }
-                onSuccess?.invoke()
+                if (onSuccess != null) onSuccess(fixed)
+                else if (fixed != acc) {
+                    // Adresse corrigée (port trouvé) : on l'enregistre pour la prochaine fois
+                    profiles = profiles.map { if (it.account == acc) it.copy(account = fixed) else it }
+                    storage.saveProfiles(profiles)
+                }
                 library = lib
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Erreur inconnue"
+                error = Http.explain(e)
             } finally {
                 loading = false
             }
