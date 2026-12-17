@@ -57,6 +57,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val detailsCache = HashMap<String, Details>()
 
+    // ---------------------------------------------------------------- Ordre personnalisé (catégories, chaînes)
+
+    /** Change à chaque déplacement, pour recalculer les listes affichées. */
+    var orderTick by mutableStateOf(0)
+        private set
+
+    /** Remet les éléments dans l'ordre choisi ; ceux jamais déplacés gardent leur place d'origine, à la suite. */
+    fun <T> ordered(name: String, items: List<T>, key: (T) -> String): List<T> {
+        val order = storage.order(name)
+        if (order.isEmpty()) return items
+        val pos = HashMap<String, Int>(order.size * 2)
+        order.forEachIndexed { i, k -> pos[k] = i }
+        return items.sortedBy { pos[key(it)] ?: Int.MAX_VALUE }
+    }
+
+    /** Déplace un élément de `from` à `to` dans la liste affichée `keys`, et mémorise le nouvel ordre. */
+    fun moveInOrder(name: String, keys: List<String>, from: Int, to: Int) {
+        if (from !in keys.indices || to !in keys.indices || from == to) return
+        val l = keys.toMutableList()
+        l.add(to, l.removeAt(from))
+        storage.saveOrder(name, l)
+        orderTick++
+    }
+
+    fun resetOrder(name: String) {
+        storage.saveOrder(name, emptyList())
+        orderTick++
+    }
+
     /** Fiche déjà chargée (sans réseau), ou null. */
     fun cachedDetails(e: Entry): Details? = detailsCache[e.key]
     private var loadJob: Job? = null

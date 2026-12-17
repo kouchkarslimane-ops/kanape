@@ -595,19 +595,29 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
     val tv = LocalIsTv.current
     val favs = vm.favorites
     var cat by rememberSaveable { mutableStateOf("__all") }
-    val cats = remember(lib) {
+    var organizing by rememberSaveable { mutableStateOf(false) }
+    val tick = vm.orderTick
+    val baseCats = remember(lib) {
         val used = lib.live.mapTo(HashSet()) { it.categoryId }
         listOf(Category("__fav", "★ Favoris"), Category("__all", "Toutes les chaînes")) +
             (if (lib.radios.isNotEmpty()) listOf(Category("__radio", "Radios")) else emptyList()) +
             lib.liveCats.filter { it.id in used }
     }
-    val channels = remember(lib, cat, favs) {
-        when (cat) {
+    // Ordre choisi par l'utilisateur (écran « Organiser »)
+    val cats = remember(baseCats, tick) { vm.ordered("livecats", baseCats) { it.id } }
+    fun channelsOf(c: String): List<Entry> = vm.ordered(
+        "chan:$c",
+        when (c) {
             "__radio" -> lib.radios
             "__fav" -> (lib.live + lib.radios).filter { it.key in favs }
             "__all" -> lib.live
-            else -> lib.live.filter { it.categoryId == cat }
-        }
+            else -> lib.live.filter { it.categoryId == c }
+        },
+    ) { it.key }
+    val channels = remember(lib, cat, favs, tick) { channelsOf(cat) }
+    if (organizing) {
+        OrganizeLive(vm, cats, { channelsOf(it) }, cat, onDone = { organizing = false })
+        return
     }
     val wide = tv || LocalConfiguration.current.screenWidthDp >= 600
     // Chaîne survolée à la télécommande : son programme s'affiche dans l'encadré du haut
@@ -636,6 +646,19 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
     if (wide) {
         Row(Modifier.fillMaxSize().padding(top = if (tv) 24.dp else 64.dp)) {
             LazyColumn(Modifier.width(if (tv) 280.dp else 220.dp).fillMaxHeight(), contentPadding = PaddingValues(8.dp)) {
+                item(key = "__organize") {
+                    var focused by remember { mutableStateOf(false) }
+                    Text(
+                        "✎  Organiser la liste", maxLines = 1, fontSize = 14.sp,
+                        color = if (focused) Color.Black else Color(0xFFA3A3A3),
+                        modifier = Modifier.fillMaxWidth()
+                            .onFocusChanged { focused = it.isFocused }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (focused) Color.White else Color.Transparent)
+                            .clickable { organizing = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
                 items(cats, key = { it.id }) { c ->
                     var focused by remember { mutableStateOf(false) }
                     val selected = c.id == cat
@@ -667,6 +690,9 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                item(key = "__organize") {
+                    FilterChip(selected = false, onClick = { organizing = true }, label = { Text("✎ Organiser", maxLines = 1) })
+                }
                 items(cats, key = { it.id }) { c ->
                     FilterChip(selected = c.id == cat, onClick = { cat = c.id }, label = { Text(c.name, maxLines = 1) })
                 }

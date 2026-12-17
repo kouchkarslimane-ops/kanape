@@ -77,6 +77,14 @@ class Storage(context: Context) {
 
     // ---------------------------------------------------------------- Réglages
 
+    /** Ordre choisi par l'utilisateur pour une liste (catégories, chaînes d'une catégorie), propre au compte. */
+    fun order(name: String): List<String> =
+        prefs.getString(scoped("order:$name"), "").orEmpty().split('\n').filter { it.isNotBlank() }
+
+    fun saveOrder(name: String, keys: List<String>) {
+        prefs.edit().apply { if (keys.isEmpty()) remove(scoped("order:$name")) else putString(scoped("order:$name"), keys.joinToString("\n")) }.apply()
+    }
+
     fun settings(): AppSettings {
         val o = runCatching { JSONObject(prefs.getString("settings", "{}") ?: "{}") }.getOrDefault(JSONObject())
         val d = AppSettings()

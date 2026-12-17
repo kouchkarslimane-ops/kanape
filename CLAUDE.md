@@ -102,3 +102,8 @@ Issu de l'étude des concurrents (voir `ANALYSE.md`).
 - Rangée « Top 10 » avec grands chiffres en contour (`Top10Rail`). Boutons Netflix (`NfButton`, `NfRoundButton`) : gris, blanc au focus.
 - Titres en police Anton majuscules (affiche, fiche). Téléphone : affiche arrondie centrée (`PhoneHero`) et filtres Séries / Films / Direct.
 - Lecteur direct : numéro dans une vignette et étiquette « EN DIRECT ».
+
+## Version 1.5
+- Direct : écran « Organiser » (`Organize.kt`) pour ranger catégories et chaînes. Télécommande : OK prend, ▲▼ déplace, OK pose.
+  Téléphone : flèches ▲▼. Ordre par compte (`Storage.order`, `vm.ordered` / `moveInOrder`), utilisé aussi pour le zapping.
+- Chargement du catalogue au fil de l'eau (`XtreamApi.streamEntries`, JsonReader) ; lecteur : tampon plafonné en mémoire, 8K détecté.
