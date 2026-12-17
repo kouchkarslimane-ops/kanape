@@ -87,6 +87,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -131,11 +132,17 @@ class PlayerActivity : ComponentActivity() {
         }
 
         val dataSource = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(Http.client))
-        // Tampon plus généreux que celui par défaut : moins de coupures sur les flux IPTV instables.
+        // Tampon : généreux en durée, mais plafonné en mémoire. Un flux 4K/8K pèse 40 à 120 Mbit/s :
+        // 60 s de tampon dépasseraient la mémoire de la Fire TV (saccades, plantages).
+        val tvDevice = isTvDevice(this)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(20_000, 60_000, 2_000, 5_000)
+            .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000)
+            .setTargetBufferBytes(if (tvDevice) 80 * 1024 * 1024 else 120 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
-        val exo = ExoPlayer.Builder(this)
+        // Si le décodeur matériel principal refuse un flux, on essaie les autres au lieu d'abandonner.
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val exo = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(loadControl)
             .setSeekBackIncrementMs(10_000)
@@ -146,7 +153,8 @@ class PlayerActivity : ComponentActivity() {
         // Qualité : la meilleure disponible sans dépasser le réglage (4K, 1080p…) ; langues préférées.
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
             .setForceHighestSupportedBitrate(true)
-            .setMaxVideoSize(Int.MAX_VALUE, settings.quality.maxHeight)
+            // « Auto » ne dépasse jamais ce que l'appareil sait décoder (4K sur Fire TV Stick 4K)
+            .setMaxVideoSize(Int.MAX_VALUE, minOf(settings.quality.maxHeight, maxDecodableHeight()))
             .setPreferredAudioLanguage(settings.audio)
             .apply {
                 if (settings.subtitles == "off") setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -197,6 +205,18 @@ private val resizeModes = listOf(
 )
 
 private const val MAX_RETRIES = 5
+
+/** Plus grande hauteur d'image que les décodeurs de l'appareil savent lire (2160 sur une Fire TV 4K). */
+private fun maxDecodableHeight(): Int = runCatching {
+    android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos
+        .filter { !it.isEncoder }
+        .flatMap { info ->
+            info.supportedTypes.filter { it.startsWith("video/") }.mapNotNull { type ->
+                runCatching { info.getCapabilitiesForType(type).videoCapabilities?.supportedHeights?.upper }.getOrNull()
+            }
+        }
+        .maxOrNull()
+}.getOrNull()?.takeIf { it >= 480 } ?: Int.MAX_VALUE
 
 @Composable
 private fun PlayerScreen(
@@ -327,7 +347,19 @@ private fun PlayerScreen(
                 }
             }
 
-            override fun onTracksChanged(t: Tracks) { tracks = t }
+            override fun onTracksChanged(t: Tracks) {
+                tracks = t
+                // Flux vidéo que l'appareil ne sait pas décoder (souvent du 8K) : sinon on aurait le son sans l'image
+                val video = t.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+                if (video.isNotEmpty() && video.none { g -> (0 until g.length).any { g.isTrackSupported(it) } }) {
+                    val h = video.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).height } }.maxOrNull() ?: 0
+                    error = if (h > 2160)
+                        "Ce flux est en ${if (h >= 4000) "8K" else "${h}p"} : ta Fire TV ne lit que jusqu'à la 4K. Choisis la version 4K ou HD de cette chaîne ou de ce film."
+                    else
+                        "Ton appareil ne sait pas décoder la vidéo de ce flux (codec non pris en charge). Essaie une autre version de la chaîne."
+                    player.stop()
+                }
+            }
             override fun onVideoSizeChanged(v: VideoSize) { videoHeight = v.height }
 
             override fun onPlaybackStateChanged(state: Int) {
@@ -779,7 +811,10 @@ private fun friendlyError(e: PlaybackException): String = when (e.errorCode) {
     PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
         "Cette vidéo n'existe plus chez ton fournisseur."
     in 3000..3999 -> "Format de flux non pris en charge par le lecteur."
-    in 4000..4999 -> "Ton appareil n'arrive pas à décoder cette vidéo (codec)."
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ->
+        "Cette vidéo dépasse ce que ton appareil sait lire (souvent un flux 8K). Choisis la version 4K ou HD."
+    in 4000..4999 -> "Ton appareil n'arrive pas à décoder cette vidéo (codec). Essaie une autre version."
     else -> "Lecture impossible (${e.errorCodeName})"
 }
 
