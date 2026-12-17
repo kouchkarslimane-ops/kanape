@@ -70,6 +70,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -644,21 +649,28 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
     }
 
     if (wide) {
-        Row(Modifier.fillMaxSize().padding(top = if (tv) 24.dp else 64.dp)) {
-            LazyColumn(Modifier.width(if (tv) 280.dp else 220.dp).fillMaxHeight(), contentPadding = PaddingValues(8.dp)) {
-                item(key = "__organize") {
-                    var focused by remember { mutableStateOf(false) }
-                    Text(
-                        "✎  Organiser la liste", maxLines = 1, fontSize = 14.sp,
-                        color = if (focused) Color.Black else Color(0xFFA3A3A3),
-                        modifier = Modifier.fillMaxWidth()
-                            .onFocusChanged { focused = it.isFocused }
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (focused) Color.White else Color.Transparent)
-                            .clickable { organizing = true }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
+        Row(Modifier.fillMaxSize().padding(top = if (tv) 24.dp else 64.dp).onPreviewKeyEvent { ev ->
+            // Touche ≡ de la télécommande : ouvre « Organiser »
+            if (ev.key == Key.Menu && ev.type == KeyEventType.KeyDown) { organizing = true; true } else false
+        }) {
+            Column(Modifier.width(if (tv) 280.dp else 220.dp).fillMaxHeight()) {
+            // Bouton fixe, toujours visible au-dessus des catégories (touche ≡ aussi)
+            var orgFocused by remember { mutableStateOf(false) }
+            Row(
+                Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp).fillMaxWidth()
+                    .onFocusChanged { orgFocused = it.isFocused }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (orgFocused) Color.White else Color(0xFF2A2A2A))
+                    .clickable { organizing = true }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "✎  Organiser la liste", maxLines = 1, fontWeight = FontWeight.SemiBold,
+                    color = if (orgFocused) Color.Black else Color.White,
+                )
+            }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(8.dp)) {
                 items(cats, key = { it.id }) { c ->
                     var focused by remember { mutableStateOf(false) }
                     val selected = c.id == cat
@@ -678,6 +690,7 @@ private fun LiveScreen(vm: AppViewModel, lib: Library) {
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
+            }
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 NowNextPanel(hovered ?: channels.firstOrNull(), Modifier.padding(start = 12.dp, end = 24.dp, top = 8.dp, bottom = 4.dp))
