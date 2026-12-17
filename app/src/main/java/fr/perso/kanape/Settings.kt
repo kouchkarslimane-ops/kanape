@@ -306,7 +306,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
         item { SectionTitle("À propos") }
         item {
-            SettingRow("Kanapé", "Version 1.4.1 · lecteur personnel · aucune publicité, aucun suivi", onClick = {})
+            SettingRow("Kanapé", "Version 1.4.2 · lecteur personnel · aucune publicité, aucun suivi", onClick = {})
             SettingRow("Actualiser ma liste", "Recharger les chaînes, films et séries", onClick = { vm.reload() })
         }
     }

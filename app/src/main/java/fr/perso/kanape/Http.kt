@@ -62,6 +62,19 @@ object Http {
         }
     }
 
+    /**
+     * Lit une réponse au fil de l'eau, sans la charger entière en mémoire.
+     * Indispensable pour les gros catalogues (dizaines de milliers de films) sur les anciennes Fire TV.
+     */
+    fun <T> readStream(url: String, block: (java.io.Reader) -> T): T {
+        val req = Request.Builder().url(url).build()
+        return client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw HttpError(r.code)
+            val body = r.body ?: throw IOException("Réponse vide")
+            block(body.charStream())
+        }
+    }
+
     /** Lit une playlist ligne par ligne ; essaie plusieurs agents si le serveur refuse. */
     fun <T> readLines(url: String, block: (Sequence<String>) -> T): T {
         var last: Exception? = null

@@ -156,6 +156,57 @@ class XtreamApi(private val acc: Account.Xtream) {
         return cats to adult
     }
 
+    /** Lit une liste Xtream (tableau, ou objet indexé chez certains panneaux) objet par objet. */
+    private fun streamEntries(action: String, map: (Map<String, String>) -> Entry?): List<Entry> =
+        Http.readStream("$base/player_api.php?username=$qUser&password=$qPass&action=$action") { reader ->
+            val out = ArrayList<Entry>()
+            val jr = android.util.JsonReader(reader)
+            jr.isLenient = true
+            fun readObj(): Map<String, String> {
+                val m = HashMap<String, String>(24)
+                jr.beginObject()
+                while (jr.hasNext()) {
+                    val k = jr.nextName()
+                    when (jr.peek()) {
+                        android.util.JsonToken.STRING, android.util.JsonToken.NUMBER -> m[k] = jr.nextString()
+                        android.util.JsonToken.BOOLEAN -> m[k] = jr.nextBoolean().toString()
+                        android.util.JsonToken.NULL -> jr.nextNull()
+                        else -> jr.skipValue()   // sous-objets (images, infos…) : inutiles ici
+                    }
+                }
+                jr.endObject()
+                return m
+            }
+            when (jr.peek()) {
+                android.util.JsonToken.BEGIN_ARRAY -> {
+                    jr.beginArray()
+                    while (jr.hasNext()) {
+                        if (jr.peek() == android.util.JsonToken.BEGIN_OBJECT) map(readObj())?.let { out.add(it) } else jr.skipValue()
+                    }
+                    jr.endArray()
+                }
+                android.util.JsonToken.BEGIN_OBJECT -> {
+                    jr.beginObject()
+                    while (jr.hasNext()) {
+                        jr.nextName()
+                        if (jr.peek() == android.util.JsonToken.BEGIN_OBJECT) map(readObj())?.let { out.add(it) } else jr.skipValue()
+                    }
+                    jr.endObject()
+                }
+                else -> {}
+            }
+            out
+        }
+
+    private fun Map<String, String>.v(key: String): String = this[key].orEmpty()
+
+    private fun Map<String, String>.added(vararg keys: String): Long =
+        keys.firstNotNullOfOrNull { v(it).toDoubleOrNull()?.toLong()?.takeIf { x -> x > 0 } }?.times(1000) ?: 0L
+
+    private fun Map<String, String>.rating10(): Float =
+        v("rating").replace(',', '.').toFloatOrNull()?.takeIf { it > 0 }
+            ?: v("rating_5based").replace(',', '.').toFloatOrNull()?.times(2) ?: 0f
+
     private fun JSONObject.addedMs(vararg keys: String): Long =
         keys.firstNotNullOfOrNull { s(it).toLongOrNull()?.takeIf { v -> v > 0 } }?.times(1000) ?: 0L
 
@@ -170,46 +221,48 @@ class XtreamApi(private val acc: Account.Xtream) {
         val seriesCats = async { runCatching { categories("get_series_categories") }.getOrDefault(empty) }
         val ext = liveExt
 
+        // Les trois grandes listes sont lues au fil de l'eau (JsonReader) : on ne garde en mémoire
+        // que les champs utiles, jamais le texte complet. Sinon une ancienne Fire TV sature et bloque.
         val live = async {
             runCatching {
-                array(call("&action=get_live_streams")).objects().map {
-                    val id = it.s("stream_id")
+                streamEntries("get_live_streams") {
+                    val id = it.v("stream_id")
                     Entry(
-                        id, it.s("name"), it.s("stream_icon").ifBlank { null }, it.s("category_id"),
+                        id, it.v("name"), it.v("stream_icon").ifBlank { null }, it.v("category_id"),
                         Kind.LIVE, "$base/live/${acc.user}/${acc.pass}/$id.$ext",
-                        added = it.addedMs("added"),
-                        num = it.s("num").toIntOrNull() ?: 0,
-                        archiveDays = if (it.s("tv_archive") == "1") (it.s("tv_archive_duration").toIntOrNull() ?: 1).coerceAtLeast(1) else 0,
-                        adult = it.s("is_adult") == "1",
-                        radio = it.s("stream_type").contains("radio", ignoreCase = true),
+                        added = it.added("added"),
+                        num = it.v("num").toDoubleOrNull()?.toInt() ?: 0,
+                        archiveDays = if (it.v("tv_archive") == "1") (it.v("tv_archive_duration").toDoubleOrNull()?.toInt() ?: 1).coerceAtLeast(1) else 0,
+                        adult = it.v("is_adult") == "1",
+                        radio = it.v("stream_type").contains("radio", ignoreCase = true),
                     )
                 }
             }.getOrDefault(emptyList())
         }
         val movies = async {
             runCatching {
-                array(call("&action=get_vod_streams")).objects().map {
-                    val id = it.s("stream_id")
-                    val fileExt = it.s("container_extension").ifBlank { "mp4" }
+                streamEntries("get_vod_streams") {
+                    val id = it.v("stream_id")
+                    val fileExt = it.v("container_extension").ifBlank { "mp4" }
                     Entry(
-                        id, it.s("name"), it.s("stream_icon").ifBlank { null }, it.s("category_id"),
+                        id, it.v("name"), it.v("stream_icon").ifBlank { null }, it.v("category_id"),
                         Kind.MOVIE, "$base/movie/${acc.user}/${acc.pass}/$id.$fileExt",
-                        added = it.addedMs("added"),
+                        added = it.added("added"),
                         rating = it.rating10(),
-                        adult = it.s("is_adult") == "1",
+                        adult = it.v("is_adult") == "1",
                     )
                 }
             }.getOrDefault(emptyList())
         }
         val series = async {
             runCatching {
-                array(call("&action=get_series")).objects().map {
+                streamEntries("get_series") {
                     Entry(
-                        it.s("series_id"), it.s("name"), it.s("cover").ifBlank { null }, it.s("category_id"),
+                        it.v("series_id"), it.v("name"), it.v("cover").ifBlank { null }, it.v("category_id"),
                         Kind.SERIES, null,
-                        added = it.addedMs("last_modified", "added"),
+                        added = it.added("last_modified", "added"),
                         rating = it.rating10(),
-                        adult = it.s("is_adult") == "1",
+                        adult = it.v("is_adult") == "1",
                     )
                 }
             }.getOrDefault(emptyList())
